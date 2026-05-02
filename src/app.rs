@@ -1,15 +1,18 @@
 use eframe::egui::{
     self, Align2, Color32, ColorImage, Context, CornerRadius, Frame, Margin, Painter, Pos2, Rect,
-    RichText, Sense, Stroke, TextureHandle, TextureOptions, Vec2,
+    Sense, Stroke, TextureHandle, TextureOptions, Vec2,
 };
 
 use crate::capture::capture_first_screen;
 use crate::drawing::{
-    handle_position, hit_test_shape, mark_filled_shape, paint_shape, resize_handle_at,
-    resize_shape, screen_to_image, shape_bounds, translate_shape,
+    handle_position, hit_test_shape, mark_filled_shape, mark_joined_freehand_selection,
+    paint_shape, resize_handle_at, resize_shape, screen_to_image, shape_bounds, translate_shape,
 };
 use crate::image_ops::{copy_rgba_to_clipboard, crop_image_to_mask};
-use crate::models::{DrawShape, DrawStyle, DrawingTool, ImageCrop, ResizeHandle, ScreenshotImage};
+use crate::input::shortcuts::copy_shortcut_pressed;
+use crate::models::{DrawShape, DrawStyle, DrawingTool, ResizeHandle, ScreenshotImage};
+use crate::selection::crop::mask_bounds;
+use crate::ui::toolbar::{ToolbarAction, action_button, tool_button, vertical_divider};
 
 pub struct ScreenDrawApp {
     screenshot: Option<ScreenshotImage>,
@@ -97,11 +100,23 @@ impl ScreenDrawApp {
 
         let mut mask = vec![false; base.width * base.height];
 
-        for shape in &self.shapes {
-            mark_filled_shape(&mut mask, base.width, base.height, shape);
-        }
+        mark_joined_freehand_selection(
+            &mut mask,
+            base.width,
+            base.height,
+            self.shapes
+                .iter()
+                .chain(self.active_shape.iter())
+                .filter(|shape| matches!(shape, DrawShape::Freehand { .. }))
+                .cloned(),
+        );
 
-        if let Some(shape) = &self.active_shape {
+        for shape in self
+            .shapes
+            .iter()
+            .chain(self.active_shape.iter())
+            .filter(|shape| !matches!(shape, DrawShape::Freehand { .. }))
+        {
             mark_filled_shape(&mut mask, base.width, base.height, shape);
         }
 
@@ -360,36 +375,16 @@ impl ScreenDrawApp {
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing = Vec2::new(10.0, 0.0);
                         ui.horizontal(|ui| {
-                            if icon_button(
-                                ui,
-                                ToolbarIcon::Freehand,
-                                "Free hand",
-                                self.current_tool == DrawingTool::Freehand,
-                            )
-                            .clicked()
-                            {
+                            if tool_button(ui, DrawingTool::Freehand, self.current_tool).clicked() {
                                 self.current_tool = DrawingTool::Freehand;
                             }
 
-                            if icon_button(
-                                ui,
-                                ToolbarIcon::Square,
-                                "Square",
-                                self.current_tool == DrawingTool::Rectangle,
-                            )
-                            .clicked()
+                            if tool_button(ui, DrawingTool::Rectangle, self.current_tool).clicked()
                             {
                                 self.current_tool = DrawingTool::Rectangle;
                             }
 
-                            if icon_button(
-                                ui,
-                                ToolbarIcon::Circle,
-                                "Circle",
-                                self.current_tool == DrawingTool::Ellipse,
-                            )
-                            .clicked()
-                            {
+                            if tool_button(ui, DrawingTool::Ellipse, self.current_tool).clicked() {
                                 self.current_tool = DrawingTool::Ellipse;
                             }
 
@@ -397,14 +392,14 @@ impl ScreenDrawApp {
                             vertical_divider(ui);
                             ui.add_space(8.0);
 
-                            if icon_button(ui, ToolbarIcon::Undo, "Undo", false).clicked() {
+                            if action_button(ui, ToolbarAction::Undo).clicked() {
                                 self.shapes.clear();
                                 self.active_shape = None;
                                 self.drag_mode = DragMode::None;
                                 self.selected_shape = None;
                             }
 
-                            if icon_button(ui, ToolbarIcon::Close, "Close", false).clicked() {
+                            if action_button(ui, ToolbarAction::Close).clicked() {
                                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                             }
                         });
@@ -412,126 +407,11 @@ impl ScreenDrawApp {
                         if self.status.starts_with("Clipboard copy failed")
                             || self.status.starts_with("Capture failed")
                         {
-                            ui.label(RichText::new(&self.status).color(Color32::LIGHT_RED));
+                            ui.label(egui::RichText::new(&self.status).color(Color32::LIGHT_RED));
                         }
                     });
             });
     }
-}
-
-#[derive(Clone, Copy)]
-enum ToolbarIcon {
-    Freehand,
-    Square,
-    Circle,
-    Undo,
-    Close,
-}
-
-fn icon_button(
-    ui: &mut egui::Ui,
-    icon: ToolbarIcon,
-    tooltip: &str,
-    selected: bool,
-) -> egui::Response {
-    let fill = if selected {
-        Color32::from_rgb(196, 116, 42)
-    } else {
-        Color32::from_rgb(38, 38, 35)
-    };
-
-    let stroke = if selected {
-        Stroke::new(1.5, Color32::from_rgb(255, 184, 94))
-    } else {
-        Stroke::new(1.0, Color32::from_rgb(82, 80, 73))
-    };
-
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(40.0, 36.0), Sense::click());
-    let fill = if response.hovered() && !selected {
-        Color32::from_rgb(50, 49, 44)
-    } else {
-        fill
-    };
-
-    ui.painter().rect_filled(rect, 7.0, fill);
-    ui.painter()
-        .rect_stroke(rect, 7.0, stroke, egui::StrokeKind::Middle);
-    paint_toolbar_icon(ui.painter(), rect, icon);
-
-    response.on_hover_text(tooltip)
-}
-
-fn paint_toolbar_icon(painter: &Painter, rect: Rect, icon: ToolbarIcon) {
-    let color = Color32::WHITE;
-    let stroke = Stroke::new(1.8, color);
-    let center = rect.center();
-
-    match icon {
-        ToolbarIcon::Freehand => {
-            let points = vec![
-                Pos2::new(rect.left() + 10.0, center.y + 5.0),
-                Pos2::new(rect.left() + 15.0, center.y - 3.0),
-                Pos2::new(rect.left() + 20.0, center.y + 2.0),
-                Pos2::new(rect.left() + 25.0, center.y - 5.0),
-                Pos2::new(rect.left() + 30.0, center.y + 3.0),
-            ];
-            painter.add(egui::Shape::line(points, stroke));
-        }
-        ToolbarIcon::Square => {
-            let icon_rect = Rect::from_center_size(center, Vec2::new(17.0, 17.0));
-            painter.rect_stroke(icon_rect, 1.5, stroke, egui::StrokeKind::Middle);
-        }
-        ToolbarIcon::Circle => {
-            painter.circle_stroke(center, 9.0, stroke);
-        }
-        ToolbarIcon::Undo => {
-            let arc = vec![
-                Pos2::new(center.x + 8.0, center.y - 5.0),
-                Pos2::new(center.x + 2.0, center.y - 9.0),
-                Pos2::new(center.x - 6.0, center.y - 7.0),
-                Pos2::new(center.x - 10.0, center.y),
-                Pos2::new(center.x - 5.0, center.y + 7.0),
-                Pos2::new(center.x + 5.0, center.y + 6.0),
-            ];
-            painter.add(egui::Shape::line(arc, stroke));
-            painter.line_segment(
-                [
-                    Pos2::new(center.x - 6.0, center.y - 7.0),
-                    Pos2::new(center.x - 5.0, center.y - 14.0),
-                ],
-                stroke,
-            );
-            painter.line_segment(
-                [
-                    Pos2::new(center.x - 6.0, center.y - 7.0),
-                    Pos2::new(center.x - 13.0, center.y - 7.0),
-                ],
-                stroke,
-            );
-        }
-        ToolbarIcon::Close => {
-            painter.line_segment(
-                [
-                    Pos2::new(center.x - 7.0, center.y - 7.0),
-                    Pos2::new(center.x + 7.0, center.y + 7.0),
-                ],
-                stroke,
-            );
-            painter.line_segment(
-                [
-                    Pos2::new(center.x + 7.0, center.y - 7.0),
-                    Pos2::new(center.x - 7.0, center.y + 7.0),
-                ],
-                stroke,
-            );
-        }
-    }
-}
-
-fn vertical_divider(ui: &mut egui::Ui) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(1.0, 28.0), Sense::hover());
-    ui.painter()
-        .rect_filled(rect, 0.5, Color32::from_rgb(70, 68, 62));
 }
 
 fn shape_is_valid(shape: &DrawShape) -> bool {
@@ -565,70 +445,4 @@ fn constrained_square_end(start: Pos2, current: Pos2) -> Pos2 {
 
 fn image_to_screen(pos: Pos2, rect: Rect, scale: f32) -> Pos2 {
     Pos2::new(rect.min.x + pos.x * scale, rect.min.y + pos.y * scale)
-}
-
-fn mask_bounds(mask: &[bool], image_width: usize) -> Option<ImageCrop> {
-    let image_height = mask.len().checked_div(image_width)?;
-    let mut min_x = image_width;
-    let mut min_y = image_height;
-    let mut max_x = 0;
-    let mut max_y = 0;
-    let mut found = false;
-
-    for (index, selected) in mask.iter().enumerate() {
-        if !selected {
-            continue;
-        }
-
-        let x = index % image_width;
-        let y = index / image_width;
-        min_x = min_x.min(x);
-        min_y = min_y.min(y);
-        max_x = max_x.max(x);
-        max_y = max_y.max(y);
-        found = true;
-    }
-
-    found.then_some(ImageCrop {
-        x: min_x,
-        y: min_y,
-        width: max_x - min_x + 1,
-        height: max_y - min_y + 1,
-    })
-}
-
-fn copy_shortcut_pressed(input: &mut egui::InputState) -> bool {
-    if input.consume_key(egui::Modifiers::CTRL, egui::Key::C)
-        || input.consume_key(egui::Modifiers::COMMAND, egui::Key::C)
-    {
-        return true;
-    }
-
-    let pressed = input.events.iter().any(|event| match event {
-        egui::Event::Copy => true,
-        egui::Event::Key {
-            key,
-            pressed,
-            modifiers,
-            ..
-        } => *pressed && *key == egui::Key::C && (modifiers.ctrl || modifiers.command),
-        _ => false,
-    });
-
-    if pressed {
-        input.events.retain(|event| {
-            !matches!(event, egui::Event::Copy)
-                && !matches!(
-                    event,
-                    egui::Event::Key {
-                        key: egui::Key::C,
-                        pressed: true,
-                        modifiers,
-                        ..
-                    } if modifiers.ctrl || modifiers.command
-                )
-        });
-    }
-
-    pressed
 }

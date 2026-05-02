@@ -71,6 +71,33 @@ pub fn mark_filled_shape(
     }
 }
 
+pub fn mark_joined_freehand_selection(
+    mask: &mut [bool],
+    image_width: usize,
+    image_height: usize,
+    shapes: impl Iterator<Item = DrawShape>,
+) {
+    let mut points = Vec::new();
+    let mut max_width: f32 = 0.0;
+
+    for shape in shapes {
+        if let DrawShape::Freehand {
+            points: shape_points,
+            style,
+        } = shape
+        {
+            max_width = max_width.max(style.width);
+            points.extend(shape_points);
+        }
+    }
+
+    if points.len() >= 3 {
+        mark_polygon(mask, image_width, image_height, &points, max_width);
+    }
+
+    mark_polyline(mask, image_width, image_height, &points, max_width);
+}
+
 pub fn translate_shape(shape: &mut DrawShape, delta: Vec2) {
     match shape {
         DrawShape::Freehand { points, .. } => {

@@ -2,7 +2,10 @@ mod app;
 mod capture;
 mod drawing;
 mod image_ops;
+mod input;
 mod models;
+mod selection;
+mod ui;
 
 use app::ScreenDrawApp;
 
