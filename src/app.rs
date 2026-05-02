@@ -156,6 +156,7 @@ impl ScreenDrawApp {
         self.handle_drawing(rect, scale, &response);
         self.paint_shapes(ui.painter(), rect, scale);
         self.paint_resize_handles(ui.painter(), rect, scale);
+        self.show_selected_shape_actions(ui.ctx(), rect, scale);
     }
 
     fn preview_image(&self, screenshot: &ScreenshotImage) -> ColorImage {
@@ -277,6 +278,91 @@ impl ScreenDrawApp {
                 egui::StrokeKind::Middle,
             );
         }
+    }
+
+    fn show_selected_shape_actions(&mut self, ctx: &Context, canvas_rect: Rect, scale: f32) {
+        if !matches!(self.drag_mode, DragMode::None) {
+            return;
+        }
+
+        let Some(index) = self.selected_shape else {
+            return;
+        };
+        let Some(shape) = self.shapes.get(index) else {
+            return;
+        };
+        let Some(bounds) = shape_bounds(shape) else {
+            return;
+        };
+
+        let screen_bounds = Rect::from_min_max(
+            image_to_screen(bounds.left_top(), canvas_rect, scale),
+            image_to_screen(bounds.right_bottom(), canvas_rect, scale),
+        );
+        let viewport = ctx.input(|input| input.content_rect());
+        let size = Vec2::new(134.0, 42.0);
+        let above = screen_bounds.top() - size.y - 10.0;
+        let y = if above >= 10.0 {
+            above
+        } else {
+            (screen_bounds.bottom() + 10.0).min(viewport.bottom() - size.y - 10.0)
+        };
+        let x = (screen_bounds.center().x - size.x / 2.0)
+            .clamp(viewport.left() + 10.0, viewport.right() - size.x - 10.0);
+
+        let mut copy_clicked = false;
+        let mut remove_clicked = false;
+
+        egui::Area::new(egui::Id::new("selected_shape_actions"))
+            .fixed_pos(Pos2::new(x, y))
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                Frame::default()
+                    .fill(Color32::from_rgb(26, 26, 24))
+                    .stroke(Stroke::new(1.0, Color32::from_rgb(76, 74, 68)))
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(Margin::symmetric(8, 6))
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(8.0, 0.0);
+                        ui.horizontal(|ui| {
+                            if mini_action_button(ui, MiniActionIcon::Copy, "Copy").clicked() {
+                                copy_clicked = true;
+                            }
+
+                            if mini_action_button(ui, MiniActionIcon::Remove, "Remove").clicked() {
+                                remove_clicked = true;
+                            }
+                        });
+                    });
+            });
+
+        if copy_clicked {
+            match self.copy_selected_shape(index) {
+                Ok(()) => self.status = "Copied selected area.".to_owned(),
+                Err(error) => self.status = format!("Clipboard copy failed: {error}"),
+            }
+        }
+
+        if remove_clicked && index < self.shapes.len() {
+            self.shapes.remove(index);
+            self.selected_shape = None;
+            self.drag_mode = DragMode::None;
+        }
+    }
+
+    fn copy_selected_shape(&self, index: usize) -> Result<(), String> {
+        let Some(base) = &self.screenshot else {
+            return Err("capture a screenshot first".to_owned());
+        };
+        let Some(shape) = self.shapes.get(index) else {
+            return Err("selected shape not found".to_owned());
+        };
+
+        let mut mask = vec![false; base.width * base.height];
+        mark_filled_shape(&mut mask, base.width, base.height, shape);
+        let crop = mask_bounds(&mask, base.width)
+            .ok_or_else(|| "selected shape has no captured area".to_owned())?;
+        copy_rgba_to_clipboard(crop_image_to_mask(base, crop, &mask))
     }
 
     fn new_shape(&self, start: Pos2) -> DrawShape {
@@ -424,4 +510,88 @@ fn shape_is_valid(shape: &DrawShape) -> bool {
 
 fn image_to_screen(pos: Pos2, rect: Rect, scale: f32) -> Pos2 {
     Pos2::new(rect.min.x + pos.x * scale, rect.min.y + pos.y * scale)
+}
+
+#[derive(Clone, Copy)]
+enum MiniActionIcon {
+    Copy,
+    Remove,
+}
+
+fn mini_action_button(ui: &mut egui::Ui, icon: MiniActionIcon, tooltip: &str) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(36.0, 32.0), Sense::click());
+    let fill = if response.hovered() {
+        Color32::from_rgb(50, 49, 44)
+    } else {
+        Color32::from_rgb(38, 38, 35)
+    };
+
+    ui.painter().rect_filled(rect, 7.0, fill);
+    ui.painter().rect_stroke(
+        rect,
+        7.0,
+        Stroke::new(1.0, Color32::from_rgb(82, 80, 73)),
+        egui::StrokeKind::Middle,
+    );
+    paint_mini_action_icon(ui.painter(), rect, icon);
+
+    response.on_hover_text(tooltip)
+}
+
+fn paint_mini_action_icon(painter: &Painter, rect: Rect, icon: MiniActionIcon) {
+    let color = Color32::WHITE;
+    let stroke = Stroke::new(1.7, color);
+    let center = rect.center();
+
+    match icon {
+        MiniActionIcon::Copy => {
+            let back = Rect::from_min_size(
+                Pos2::new(center.x - 8.0, center.y - 5.0),
+                Vec2::new(11.0, 13.0),
+            );
+            let front = Rect::from_min_size(
+                Pos2::new(center.x - 3.0, center.y - 9.0),
+                Vec2::new(11.0, 13.0),
+            );
+            painter.rect_stroke(back, 1.5, stroke, egui::StrokeKind::Middle);
+            painter.rect_filled(front, 1.5, Color32::from_rgb(38, 38, 35));
+            painter.rect_stroke(front, 1.5, stroke, egui::StrokeKind::Middle);
+        }
+        MiniActionIcon::Remove => {
+            let lid_y = center.y - 8.0;
+            painter.line_segment(
+                [
+                    Pos2::new(center.x - 8.0, lid_y),
+                    Pos2::new(center.x + 8.0, lid_y),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(center.x - 3.0, lid_y - 4.0),
+                    Pos2::new(center.x + 3.0, lid_y - 4.0),
+                ],
+                stroke,
+            );
+            let bin = Rect::from_min_max(
+                Pos2::new(center.x - 6.0, center.y - 4.0),
+                Pos2::new(center.x + 6.0, center.y + 9.0),
+            );
+            painter.rect_stroke(bin, 1.5, stroke, egui::StrokeKind::Middle);
+            painter.line_segment(
+                [
+                    Pos2::new(center.x - 2.0, center.y - 1.0),
+                    Pos2::new(center.x - 2.0, center.y + 6.0),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(center.x + 2.0, center.y - 1.0),
+                    Pos2::new(center.x + 2.0, center.y + 6.0),
+                ],
+                stroke,
+            );
+        }
+    }
 }
