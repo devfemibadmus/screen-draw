@@ -1,6 +1,6 @@
-use eframe::egui::{self, Color32, Painter, Pos2, Rect, Stroke, Vec2};
+use eframe::egui::{self, Painter, Pos2, Rect, Stroke, Vec2};
 
-use crate::models::{DrawShape, DrawStyle, ScreenshotImage};
+use crate::models::{DrawShape, ResizeHandle};
 
 pub fn screen_to_image(pos: Pos2, rect: Rect, scale: f32) -> Pos2 {
     Pos2::new((pos.x - rect.min.x) / scale, (pos.y - rect.min.y) / scale)
@@ -42,32 +42,6 @@ pub fn paint_shape(painter: &Painter, rect: Rect, scale: f32, shape: &DrawShape)
     }
 }
 
-pub fn draw_shape(image: &mut ScreenshotImage, shape: &DrawShape) {
-    match shape {
-        DrawShape::Freehand { points, style } => {
-            draw_polyline(image, points, style);
-        }
-        DrawShape::Rectangle { start, end, style } => {
-            let rect = Rect::from_two_pos(*start, *end);
-            let points = vec![
-                rect.left_top(),
-                rect.right_top(),
-                rect.right_bottom(),
-                rect.left_bottom(),
-                rect.left_top(),
-            ];
-            draw_polyline(image, &points, style);
-        }
-        DrawShape::Ellipse { start, end, style } => {
-            let mut points = ellipse_points(*start, *end, 160);
-            if let Some(first) = points.first().copied() {
-                points.push(first);
-            }
-            draw_polyline(image, &points, style);
-        }
-    }
-}
-
 pub fn mark_filled_shape(
     mask: &mut [bool],
     image_width: usize,
@@ -97,9 +71,23 @@ pub fn mark_filled_shape(
     }
 }
 
+pub fn translate_shape(shape: &mut DrawShape, delta: Vec2) {
+    match shape {
+        DrawShape::Freehand { points, .. } => {
+            for point in points {
+                *point += delta;
+            }
+        }
+        DrawShape::Rectangle { start, end, .. } | DrawShape::Ellipse { start, end, .. } => {
+            *start += delta;
+            *end += delta;
+        }
+    }
+}
+
 pub fn shape_bounds(shape: &DrawShape) -> Option<Rect> {
     match shape {
-        DrawShape::Freehand { points, style } => {
+        DrawShape::Freehand { points, .. } => {
             let first = points.first()?;
             let mut min_x = first.x;
             let mut min_y = first.y;
@@ -113,31 +101,52 @@ pub fn shape_bounds(shape: &DrawShape) -> Option<Rect> {
                 max_y = max_y.max(point.y);
             }
 
-            let padding = style.width / 2.0 + 16.0;
             Some(Rect::from_min_max(
-                Pos2::new(min_x - padding, min_y - padding),
-                Pos2::new(max_x + padding, max_y + padding),
+                Pos2::new(min_x, min_y),
+                Pos2::new(max_x, max_y),
             ))
         }
-        DrawShape::Rectangle { start, end, style } | DrawShape::Ellipse { start, end, style } => {
-            let padding = style.width / 2.0 + 16.0;
-            Some(Rect::from_two_pos(*start, *end).expand(padding))
+        DrawShape::Rectangle { start, end, .. } | DrawShape::Ellipse { start, end, .. } => {
+            Some(Rect::from_two_pos(*start, *end))
         }
     }
 }
 
-pub fn translate_shape(shape: &mut DrawShape, delta: Vec2) {
-    match shape {
-        DrawShape::Freehand { points, .. } => {
-            for point in points {
-                *point += delta;
-            }
+pub fn resize_shape(shape: &mut DrawShape, handle: ResizeHandle, pointer: Pos2) {
+    let Some(bounds) = shape_bounds(shape) else {
+        return;
+    };
+
+    let mut left = bounds.left();
+    let mut right = bounds.right();
+    let mut top = bounds.top();
+    let mut bottom = bounds.bottom();
+
+    match handle {
+        ResizeHandle::TopLeft => {
+            left = pointer.x;
+            top = pointer.y;
         }
-        DrawShape::Rectangle { start, end, .. } | DrawShape::Ellipse { start, end, .. } => {
-            *start += delta;
-            *end += delta;
+        ResizeHandle::Top => top = pointer.y,
+        ResizeHandle::TopRight => {
+            right = pointer.x;
+            top = pointer.y;
         }
+        ResizeHandle::Right => right = pointer.x,
+        ResizeHandle::BottomRight => {
+            right = pointer.x;
+            bottom = pointer.y;
+        }
+        ResizeHandle::Bottom => bottom = pointer.y,
+        ResizeHandle::BottomLeft => {
+            left = pointer.x;
+            bottom = pointer.y;
+        }
+        ResizeHandle::Left => left = pointer.x,
     }
+
+    let new_bounds = normalized_rect(left, top, right, bottom);
+    apply_bounds(shape, bounds, new_bounds);
 }
 
 pub fn hit_test_shape(shape: &DrawShape, point: Pos2) -> bool {
@@ -156,8 +165,56 @@ pub fn hit_test_shape(shape: &DrawShape, point: Pos2) -> bool {
     }
 }
 
+pub fn resize_handle_at(shape: &DrawShape, point: Pos2, tolerance: f32) -> Option<ResizeHandle> {
+    let bounds = shape_bounds(shape)?;
+
+    ResizeHandle::ALL
+        .into_iter()
+        .find(|handle| handle_position(bounds, *handle).distance(point) <= tolerance)
+}
+
+pub fn handle_position(bounds: Rect, handle: ResizeHandle) -> Pos2 {
+    match handle {
+        ResizeHandle::TopLeft => bounds.left_top(),
+        ResizeHandle::Top => Pos2::new(bounds.center().x, bounds.top()),
+        ResizeHandle::TopRight => bounds.right_top(),
+        ResizeHandle::Right => Pos2::new(bounds.right(), bounds.center().y),
+        ResizeHandle::BottomRight => bounds.right_bottom(),
+        ResizeHandle::Bottom => Pos2::new(bounds.center().x, bounds.bottom()),
+        ResizeHandle::BottomLeft => bounds.left_bottom(),
+        ResizeHandle::Left => Pos2::new(bounds.left(), bounds.center().y),
+    }
+}
+
 fn image_to_screen(pos: Pos2, rect: Rect, scale: f32) -> Pos2 {
     Pos2::new(rect.min.x + pos.x * scale, rect.min.y + pos.y * scale)
+}
+
+fn normalized_rect(left: f32, top: f32, right: f32, bottom: f32) -> Rect {
+    Rect::from_min_max(
+        Pos2::new(left.min(right), top.min(bottom)),
+        Pos2::new(left.max(right), top.max(bottom)),
+    )
+}
+
+fn apply_bounds(shape: &mut DrawShape, old_bounds: Rect, new_bounds: Rect) {
+    match shape {
+        DrawShape::Freehand { points, .. } => {
+            let old_width = old_bounds.width().max(1.0);
+            let old_height = old_bounds.height().max(1.0);
+
+            for point in points {
+                let x_ratio = (point.x - old_bounds.left()) / old_width;
+                let y_ratio = (point.y - old_bounds.top()) / old_height;
+                point.x = new_bounds.left() + x_ratio * new_bounds.width();
+                point.y = new_bounds.top() + y_ratio * new_bounds.height();
+            }
+        }
+        DrawShape::Rectangle { start, end, .. } | DrawShape::Ellipse { start, end, .. } => {
+            *start = new_bounds.left_top();
+            *end = new_bounds.right_bottom();
+        }
+    }
 }
 
 fn draw_shape_outline_to_mask(
@@ -189,12 +246,6 @@ fn draw_shape_outline_to_mask(
         DrawShape::Freehand { points, .. } => {
             mark_polyline(mask, image_width, image_height, points, width)
         }
-    }
-}
-
-fn draw_polyline(image: &mut ScreenshotImage, points: &[Pos2], style: &DrawStyle) {
-    for segment in points.windows(2) {
-        draw_line(image, segment[0], segment[1], style.color, style.width);
     }
 }
 
@@ -277,18 +328,6 @@ fn mark_ellipse(
     }
 }
 
-fn draw_line(image: &mut ScreenshotImage, from: Pos2, to: Pos2, color: Color32, width: f32) {
-    let dx = to.x - from.x;
-    let dy = to.y - from.y;
-    let distance = (dx * dx + dy * dy).sqrt().max(1.0);
-    let steps = distance.ceil() as i32;
-
-    for step in 0..=steps {
-        let t = step as f32 / steps as f32;
-        draw_circle(image, from.x + dx * t, from.y + dy * t, color, width / 2.0);
-    }
-}
-
 fn mark_line(
     mask: &mut [bool],
     image_width: usize,
@@ -312,41 +351,6 @@ fn mark_line(
             from.y + dy * t,
             width / 2.0,
         );
-    }
-}
-
-fn draw_circle(
-    image: &mut ScreenshotImage,
-    center_x: f32,
-    center_y: f32,
-    color: Color32,
-    radius: f32,
-) {
-    let radius = radius.max(0.5);
-    let min_x = (center_x - radius).floor() as i32;
-    let max_x = (center_x + radius).ceil() as i32;
-    let min_y = (center_y - radius).floor() as i32;
-    let max_y = (center_y + radius).ceil() as i32;
-    let radius_sq = radius * radius;
-
-    for y in min_y..=max_y {
-        for x in min_x..=max_x {
-            if x < 0 || y < 0 || x >= image.width as i32 || y >= image.height as i32 {
-                continue;
-            }
-
-            let dx = x as f32 - center_x;
-            let dy = y as f32 - center_y;
-            if dx * dx + dy * dy > radius_sq {
-                continue;
-            }
-
-            let index = (y as usize * image.width + x as usize) * 4;
-            image.rgba[index] = color.r();
-            image.rgba[index + 1] = color.g();
-            image.rgba[index + 2] = color.b();
-            image.rgba[index + 3] = color.a();
-        }
     }
 }
 

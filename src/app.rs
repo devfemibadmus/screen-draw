@@ -5,11 +5,11 @@ use eframe::egui::{
 
 use crate::capture::capture_first_screen;
 use crate::drawing::{
-    draw_shape, hit_test_shape, mark_filled_shape, paint_shape, screen_to_image, shape_bounds,
-    translate_shape,
+    handle_position, hit_test_shape, mark_filled_shape, paint_shape, resize_handle_at,
+    resize_shape, screen_to_image, shape_bounds, translate_shape,
 };
 use crate::image_ops::{copy_rgba_to_clipboard, crop_image_to_mask};
-use crate::models::{DrawShape, DrawStyle, DrawingTool, ImageCrop, ScreenshotImage};
+use crate::models::{DrawShape, DrawStyle, DrawingTool, ImageCrop, ResizeHandle, ScreenshotImage};
 
 pub struct ScreenDrawApp {
     screenshot: Option<ScreenshotImage>,
@@ -17,6 +17,7 @@ pub struct ScreenDrawApp {
     shapes: Vec<DrawShape>,
     active_shape: Option<DrawShape>,
     drag_mode: DragMode,
+    selected_shape: Option<usize>,
     current_tool: DrawingTool,
     tool_color: Color32,
     tool_width: f32,
@@ -27,6 +28,7 @@ enum DragMode {
     None,
     Drawing,
     Moving { index: usize, last_pos: Pos2 },
+    Resizing { index: usize, handle: ResizeHandle },
 }
 
 impl ScreenDrawApp {
@@ -40,6 +42,7 @@ impl ScreenDrawApp {
             shapes: Vec::new(),
             active_shape: None,
             drag_mode: DragMode::None,
+            selected_shape: None,
             current_tool: DrawingTool::Freehand,
             tool_color: Color32::from_rgb(255, 64, 64),
             tool_width: 5.0,
@@ -60,6 +63,7 @@ impl ScreenDrawApp {
                 self.shapes.clear();
                 self.active_shape = None;
                 self.drag_mode = DragMode::None;
+                self.selected_shape = None;
                 self.status = "Screenshot captured. Draw, then press Ctrl+C.".to_owned();
             }
             Err(error) => {
@@ -76,34 +80,14 @@ impl ScreenDrawApp {
     }
 
     fn export_image(&self) -> Result<ScreenshotImage, String> {
-        let crop = self
-            .drawn_area()
-            .ok_or_else(|| "draw on the screenshot first".to_owned())?;
         let mask = self.drawn_mask()?;
-        self.composited_image()
-            .map(|image| crop_image_to_mask(&image, crop, &mask))
-    }
-
-    fn composited_image(&self) -> Result<ScreenshotImage, String> {
+        let crop = mask_bounds(&mask, self.screenshot.as_ref().unwrap().width)
+            .ok_or_else(|| "draw on the screenshot first".to_owned())?;
         let Some(base) = &self.screenshot else {
             return Err("capture a screenshot first".to_owned());
         };
 
-        let mut output = ScreenshotImage {
-            width: base.width,
-            height: base.height,
-            rgba: base.rgba.clone(),
-        };
-
-        for shape in &self.shapes {
-            draw_shape(&mut output, shape);
-        }
-
-        if let Some(shape) = &self.active_shape {
-            draw_shape(&mut output, shape);
-        }
-
-        Ok(output)
+        Ok(crop_image_to_mask(base, crop, &mask))
     }
 
     fn drawn_mask(&self) -> Result<Vec<bool>, String> {
@@ -122,38 +106,6 @@ impl ScreenDrawApp {
         }
 
         Ok(mask)
-    }
-
-    fn drawn_area(&self) -> Option<ImageCrop> {
-        let base = self.screenshot.as_ref()?;
-        let mut min_x = f32::INFINITY;
-        let mut min_y = f32::INFINITY;
-        let mut max_x = f32::NEG_INFINITY;
-        let mut max_y = f32::NEG_INFINITY;
-
-        for shape in self.shapes.iter().chain(self.active_shape.iter()) {
-            let bounds = shape_bounds(shape)?;
-            min_x = min_x.min(bounds.left());
-            min_y = min_y.min(bounds.top());
-            max_x = max_x.max(bounds.right());
-            max_y = max_y.max(bounds.bottom());
-        }
-
-        if !min_x.is_finite() {
-            return None;
-        }
-
-        let left = min_x.floor().max(0.0) as usize;
-        let top = min_y.floor().max(0.0) as usize;
-        let right = max_x.ceil().min(base.width as f32) as usize;
-        let bottom = max_y.ceil().min(base.height as f32) as usize;
-
-        Some(ImageCrop {
-            x: left,
-            y: top,
-            width: right.saturating_sub(left).max(1),
-            height: bottom.saturating_sub(top).max(1),
-        })
     }
 
     fn show_canvas(&mut self, ui: &mut egui::Ui) {
@@ -188,6 +140,7 @@ impl ScreenDrawApp {
 
         self.handle_drawing(rect, scale, &response);
         self.paint_shapes(ui.painter(), rect, scale);
+        self.paint_resize_handles(ui.painter(), rect, scale);
     }
 
     fn preview_image(&self, screenshot: &ScreenshotImage) -> ColorImage {
@@ -215,12 +168,17 @@ impl ScreenDrawApp {
         if response.drag_started() {
             if let Some(pos) = response.interact_pointer_pos() {
                 let image_pos = screen_to_image(pos, rect, scale);
-                if let Some(index) = self.hit_shape(image_pos) {
+                if let Some((index, handle)) = self.hit_resize_handle(image_pos, scale) {
+                    self.selected_shape = Some(index);
+                    self.drag_mode = DragMode::Resizing { index, handle };
+                } else if let Some(index) = self.hit_shape(image_pos) {
+                    self.selected_shape = Some(index);
                     self.drag_mode = DragMode::Moving {
                         index,
                         last_pos: image_pos,
                     };
                 } else {
+                    self.selected_shape = None;
                     self.active_shape = Some(self.new_shape(image_pos));
                     self.drag_mode = DragMode::Drawing;
                 }
@@ -238,6 +196,11 @@ impl ScreenDrawApp {
                             *last_pos = image_pos;
                         }
                     }
+                    DragMode::Resizing { index, handle } => {
+                        if let Some(shape) = self.shapes.get_mut(*index) {
+                            resize_shape(shape, *handle, image_pos);
+                        }
+                    }
                     DragMode::None => {}
                 }
             }
@@ -248,6 +211,7 @@ impl ScreenDrawApp {
                 if let Some(shape) = self.active_shape.take() {
                     if shape_is_valid(&shape) {
                         self.shapes.push(shape);
+                        self.selected_shape = Some(self.shapes.len() - 1);
                     }
                 }
             }
@@ -262,6 +226,41 @@ impl ScreenDrawApp {
 
         if let Some(shape) = &self.active_shape {
             paint_shape(painter, rect, scale, shape);
+        }
+    }
+
+    fn paint_resize_handles(&self, painter: &Painter, rect: Rect, scale: f32) {
+        let Some(index) = self.selected_shape else {
+            return;
+        };
+        let Some(shape) = self.shapes.get(index) else {
+            return;
+        };
+        let Some(bounds) = shape_bounds(shape) else {
+            return;
+        };
+
+        let screen_bounds = Rect::from_min_max(
+            image_to_screen(bounds.left_top(), rect, scale),
+            image_to_screen(bounds.right_bottom(), rect, scale),
+        );
+        painter.rect_stroke(
+            screen_bounds,
+            0.0,
+            Stroke::new(1.0, Color32::from_rgb(120, 170, 255)),
+            egui::StrokeKind::Middle,
+        );
+
+        for handle in ResizeHandle::ALL {
+            let pos = image_to_screen(handle_position(bounds, handle), rect, scale);
+            let handle_rect = Rect::from_center_size(pos, Vec2::splat(9.0));
+            painter.rect_filled(handle_rect, 2.0, Color32::WHITE);
+            painter.rect_stroke(
+                handle_rect,
+                2.0,
+                Stroke::new(1.0, Color32::from_rgb(35, 105, 225)),
+                egui::StrokeKind::Middle,
+            );
         }
     }
 
@@ -313,6 +312,17 @@ impl ScreenDrawApp {
             .enumerate()
             .rev()
             .find_map(|(index, shape)| hit_test_shape(shape, point).then_some(index))
+    }
+
+    fn hit_resize_handle(&self, point: Pos2, scale: f32) -> Option<(usize, ResizeHandle)> {
+        let tolerance = 8.0 / scale.max(0.1);
+        self.shapes
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(index, shape)| {
+                resize_handle_at(shape, point, tolerance).map(|handle| (index, handle))
+            })
     }
 }
 
@@ -386,6 +396,7 @@ impl ScreenDrawApp {
                                 self.shapes.clear();
                                 self.active_shape = None;
                                 self.drag_mode = DragMode::None;
+                                self.selected_shape = None;
                             }
 
                             if toolbar_button(ui, "X", false).clicked() {
@@ -452,6 +463,40 @@ fn constrained_square_end(start: Pos2, current: Pos2) -> Pos2 {
         0.0
     };
     Pos2::new(start.x + side * sign_x, start.y + side * sign_y)
+}
+
+fn image_to_screen(pos: Pos2, rect: Rect, scale: f32) -> Pos2 {
+    Pos2::new(rect.min.x + pos.x * scale, rect.min.y + pos.y * scale)
+}
+
+fn mask_bounds(mask: &[bool], image_width: usize) -> Option<ImageCrop> {
+    let image_height = mask.len().checked_div(image_width)?;
+    let mut min_x = image_width;
+    let mut min_y = image_height;
+    let mut max_x = 0;
+    let mut max_y = 0;
+    let mut found = false;
+
+    for (index, selected) in mask.iter().enumerate() {
+        if !selected {
+            continue;
+        }
+
+        let x = index % image_width;
+        let y = index / image_width;
+        min_x = min_x.min(x);
+        min_y = min_y.min(y);
+        max_x = max_x.max(x);
+        max_y = max_y.max(y);
+        found = true;
+    }
+
+    found.then_some(ImageCrop {
+        x: min_x,
+        y: min_y,
+        width: max_x - min_x + 1,
+        height: max_y - min_y + 1,
+    })
 }
 
 fn copy_shortcut_pressed(input: &mut egui::InputState) -> bool {
