@@ -1,16 +1,8 @@
 use std::borrow::Cow;
-use std::path::PathBuf;
 
 use arboard::{Clipboard, ImageData};
-use image::RgbaImage;
 
 use crate::models::{ImageCrop, ScreenshotImage};
-
-pub fn save_png(image: ScreenshotImage, path: PathBuf) -> Result<(), String> {
-    let rgba = RgbaImage::from_raw(image.width as u32, image.height as u32, image.rgba)
-        .ok_or_else(|| "invalid image buffer".to_owned())?;
-    rgba.save(path).map_err(|error| error.to_string())
-}
 
 pub fn copy_rgba_to_clipboard(image: ScreenshotImage) -> Result<(), String> {
     let mut clipboard = Clipboard::new().map_err(|error| error.to_string())?;

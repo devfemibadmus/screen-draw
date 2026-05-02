@@ -7,5 +7,4 @@ edition = "2024"
 arboard = "3.6.1"
 eframe = { version = "0.33.3", default-features = false, features = ["default_fonts", "glow"] }
 image = "0.24.9"
-rfd = { version = "0.17.2", default-features = false }
 screenshots = "0.8.10"

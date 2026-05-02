@@ -1,76 +1,280 @@
-use eframe::egui::{self, Color32, Painter, Pos2, Rect, Stroke};
+use eframe::egui::{self, Color32, Painter, Pos2, Rect, Stroke, Vec2};
 
-use crate::models::{DrawStroke, ScreenshotImage};
+use crate::models::{DrawShape, DrawStyle, ScreenshotImage};
 
 pub fn screen_to_image(pos: Pos2, rect: Rect, scale: f32) -> Pos2 {
     Pos2::new((pos.x - rect.min.x) / scale, (pos.y - rect.min.y) / scale)
 }
 
-pub fn paint_stroke(painter: &Painter, rect: Rect, scale: f32, stroke: &DrawStroke) {
-    let points: Vec<Pos2> = stroke
-        .points
-        .iter()
-        .map(|pos| image_to_screen(*pos, rect, scale))
-        .collect();
-    painter.add(egui::Shape::line(
-        points,
-        Stroke::new(stroke.width * scale, stroke.color),
-    ));
-}
-
-pub fn draw_stroke(image: &mut ScreenshotImage, stroke: &DrawStroke) {
-    for segment in stroke.points.windows(2) {
-        draw_line(image, segment[0], segment[1], stroke.color, stroke.width);
+pub fn paint_shape(painter: &Painter, rect: Rect, scale: f32, shape: &DrawShape) {
+    match shape {
+        DrawShape::Freehand { points, style } => {
+            let points: Vec<Pos2> = points
+                .iter()
+                .map(|pos| image_to_screen(*pos, rect, scale))
+                .collect();
+            painter.add(egui::Shape::line(
+                points,
+                Stroke::new(style.width * scale, style.color),
+            ));
+        }
+        DrawShape::Rectangle { start, end, style } => {
+            painter.rect_stroke(
+                Rect::from_two_pos(
+                    image_to_screen(*start, rect, scale),
+                    image_to_screen(*end, rect, scale),
+                ),
+                0.0,
+                Stroke::new(style.width * scale, style.color),
+                egui::StrokeKind::Middle,
+            );
+        }
+        DrawShape::Ellipse { start, end, style } => {
+            let points = ellipse_points(*start, *end, 96)
+                .into_iter()
+                .map(|pos| image_to_screen(pos, rect, scale))
+                .collect();
+            painter.add(egui::Shape::closed_line(
+                points,
+                Stroke::new(style.width * scale, style.color),
+            ));
+        }
     }
 }
 
-pub fn mark_stroke(
+pub fn draw_shape(image: &mut ScreenshotImage, shape: &DrawShape) {
+    match shape {
+        DrawShape::Freehand { points, style } => {
+            draw_polyline(image, points, style);
+        }
+        DrawShape::Rectangle { start, end, style } => {
+            let rect = Rect::from_two_pos(*start, *end);
+            let points = vec![
+                rect.left_top(),
+                rect.right_top(),
+                rect.right_bottom(),
+                rect.left_bottom(),
+                rect.left_top(),
+            ];
+            draw_polyline(image, &points, style);
+        }
+        DrawShape::Ellipse { start, end, style } => {
+            let mut points = ellipse_points(*start, *end, 160);
+            if let Some(first) = points.first().copied() {
+                points.push(first);
+            }
+            draw_polyline(image, &points, style);
+        }
+    }
+}
+
+pub fn mark_filled_shape(
     mask: &mut [bool],
     image_width: usize,
     image_height: usize,
-    stroke: &DrawStroke,
+    shape: &DrawShape,
 ) {
-    for segment in stroke.points.windows(2) {
+    match shape {
+        DrawShape::Freehand { points, style } => {
+            if points.len() >= 3 {
+                mark_polygon(mask, image_width, image_height, points, style.width);
+            }
+            mark_polyline(mask, image_width, image_height, points, style.width);
+        }
+        DrawShape::Rectangle { start, end, style } => {
+            mark_rect(
+                mask,
+                image_width,
+                image_height,
+                Rect::from_two_pos(*start, *end),
+            );
+            draw_shape_outline_to_mask(mask, image_width, image_height, shape, style.width);
+        }
+        DrawShape::Ellipse { start, end, style } => {
+            mark_ellipse(mask, image_width, image_height, *start, *end);
+            draw_shape_outline_to_mask(mask, image_width, image_height, shape, style.width);
+        }
+    }
+}
+
+pub fn shape_bounds(shape: &DrawShape) -> Option<Rect> {
+    match shape {
+        DrawShape::Freehand { points, style } => {
+            let first = points.first()?;
+            let mut min_x = first.x;
+            let mut min_y = first.y;
+            let mut max_x = first.x;
+            let mut max_y = first.y;
+
+            for point in points {
+                min_x = min_x.min(point.x);
+                min_y = min_y.min(point.y);
+                max_x = max_x.max(point.x);
+                max_y = max_y.max(point.y);
+            }
+
+            let padding = style.width / 2.0 + 16.0;
+            Some(Rect::from_min_max(
+                Pos2::new(min_x - padding, min_y - padding),
+                Pos2::new(max_x + padding, max_y + padding),
+            ))
+        }
+        DrawShape::Rectangle { start, end, style } | DrawShape::Ellipse { start, end, style } => {
+            let padding = style.width / 2.0 + 16.0;
+            Some(Rect::from_two_pos(*start, *end).expand(padding))
+        }
+    }
+}
+
+pub fn translate_shape(shape: &mut DrawShape, delta: Vec2) {
+    match shape {
+        DrawShape::Freehand { points, .. } => {
+            for point in points {
+                *point += delta;
+            }
+        }
+        DrawShape::Rectangle { start, end, .. } | DrawShape::Ellipse { start, end, .. } => {
+            *start += delta;
+            *end += delta;
+        }
+    }
+}
+
+pub fn hit_test_shape(shape: &DrawShape, point: Pos2) -> bool {
+    match shape {
+        DrawShape::Freehand { points, style } => {
+            if points.len() >= 3 && point_in_polygon(point, points) {
+                return true;
+            }
+
+            points.windows(2).any(|segment| {
+                distance_to_segment(point, segment[0], segment[1]) <= style.width.max(10.0)
+            })
+        }
+        DrawShape::Rectangle { start, end, .. } => Rect::from_two_pos(*start, *end).contains(point),
+        DrawShape::Ellipse { start, end, .. } => point_in_ellipse(point, *start, *end),
+    }
+}
+
+fn image_to_screen(pos: Pos2, rect: Rect, scale: f32) -> Pos2 {
+    Pos2::new(rect.min.x + pos.x * scale, rect.min.y + pos.y * scale)
+}
+
+fn draw_shape_outline_to_mask(
+    mask: &mut [bool],
+    image_width: usize,
+    image_height: usize,
+    shape: &DrawShape,
+    width: f32,
+) {
+    match shape {
+        DrawShape::Rectangle { start, end, .. } => {
+            let rect = Rect::from_two_pos(*start, *end);
+            let points = vec![
+                rect.left_top(),
+                rect.right_top(),
+                rect.right_bottom(),
+                rect.left_bottom(),
+                rect.left_top(),
+            ];
+            mark_polyline(mask, image_width, image_height, &points, width);
+        }
+        DrawShape::Ellipse { start, end, .. } => {
+            let mut points = ellipse_points(*start, *end, 160);
+            if let Some(first) = points.first().copied() {
+                points.push(first);
+            }
+            mark_polyline(mask, image_width, image_height, &points, width);
+        }
+        DrawShape::Freehand { points, .. } => {
+            mark_polyline(mask, image_width, image_height, points, width)
+        }
+    }
+}
+
+fn draw_polyline(image: &mut ScreenshotImage, points: &[Pos2], style: &DrawStyle) {
+    for segment in points.windows(2) {
+        draw_line(image, segment[0], segment[1], style.color, style.width);
+    }
+}
+
+fn mark_polyline(
+    mask: &mut [bool],
+    image_width: usize,
+    image_height: usize,
+    points: &[Pos2],
+    width: f32,
+) {
+    for segment in points.windows(2) {
         mark_line(
             mask,
             image_width,
             image_height,
             segment[0],
             segment[1],
-            stroke.width,
+            width,
         );
     }
 }
 
-pub fn mark_filled_stroke(
+fn mark_polygon(
     mask: &mut [bool],
     image_width: usize,
     image_height: usize,
-    stroke: &DrawStroke,
+    points: &[Pos2],
+    width: f32,
 ) {
-    if stroke.points.len() < 3 {
-        mark_stroke(mask, image_width, image_height, stroke);
-        return;
-    }
-
-    let Some((left, top, right, bottom)) = stroke_bounds(image_width, image_height, stroke) else {
+    let Some(bounds) = polygon_bounds(points, width / 2.0 + 2.0) else {
         return;
     };
 
+    let left = bounds.left().floor().max(0.0) as usize;
+    let top = bounds.top().floor().max(0.0) as usize;
+    let right = bounds.right().ceil().min((image_width - 1) as f32) as usize;
+    let bottom = bounds.bottom().ceil().min((image_height - 1) as f32) as usize;
+
     for y in top..=bottom {
         for x in left..=right {
-            let point = Pos2::new(x as f32 + 0.5, y as f32 + 0.5);
-            if point_in_polygon(point, &stroke.points) {
+            if point_in_polygon(Pos2::new(x as f32 + 0.5, y as f32 + 0.5), points) {
                 mask[y * image_width + x] = true;
             }
         }
     }
-
-    mark_stroke(mask, image_width, image_height, stroke);
 }
 
-fn image_to_screen(pos: Pos2, rect: Rect, scale: f32) -> Pos2 {
-    Pos2::new(rect.min.x + pos.x * scale, rect.min.y + pos.y * scale)
+fn mark_rect(mask: &mut [bool], image_width: usize, image_height: usize, rect: Rect) {
+    let left = rect.left().floor().max(0.0) as usize;
+    let top = rect.top().floor().max(0.0) as usize;
+    let right = rect.right().ceil().min((image_width - 1) as f32) as usize;
+    let bottom = rect.bottom().ceil().min((image_height - 1) as f32) as usize;
+
+    for y in top..=bottom {
+        for x in left..=right {
+            mask[y * image_width + x] = true;
+        }
+    }
+}
+
+fn mark_ellipse(
+    mask: &mut [bool],
+    image_width: usize,
+    image_height: usize,
+    start: Pos2,
+    end: Pos2,
+) {
+    let rect = Rect::from_two_pos(start, end);
+    let left = rect.left().floor().max(0.0) as usize;
+    let top = rect.top().floor().max(0.0) as usize;
+    let right = rect.right().ceil().min((image_width - 1) as f32) as usize;
+    let bottom = rect.bottom().ceil().min((image_height - 1) as f32) as usize;
+
+    for y in top..=bottom {
+        for x in left..=right {
+            if point_in_ellipse(Pos2::new(x as f32 + 0.5, y as f32 + 0.5), start, end) {
+                mask[y * image_width + x] = true;
+            }
+        }
+    }
 }
 
 fn draw_line(image: &mut ScreenshotImage, from: Pos2, to: Pos2, color: Color32, width: f32) {
@@ -81,9 +285,7 @@ fn draw_line(image: &mut ScreenshotImage, from: Pos2, to: Pos2, color: Color32, 
 
     for step in 0..=steps {
         let t = step as f32 / steps as f32;
-        let x = from.x + dx * t;
-        let y = from.y + dy * t;
-        draw_circle(image, x, y, color, width / 2.0);
+        draw_circle(image, from.x + dx * t, from.y + dy * t, color, width / 2.0);
     }
 }
 
@@ -102,9 +304,14 @@ fn mark_line(
 
     for step in 0..=steps {
         let t = step as f32 / steps as f32;
-        let x = from.x + dx * t;
-        let y = from.y + dy * t;
-        mark_circle(mask, image_width, image_height, x, y, width / 2.0);
+        mark_circle(
+            mask,
+            image_width,
+            image_height,
+            from.x + dx * t,
+            from.y + dy * t,
+            width / 2.0,
+        );
     }
 }
 
@@ -166,43 +373,58 @@ fn mark_circle(
 
             let dx = x as f32 - center_x;
             let dy = y as f32 - center_y;
-            if dx * dx + dy * dy > radius_sq {
-                continue;
+            if dx * dx + dy * dy <= radius_sq {
+                mask[y as usize * image_width + x as usize] = true;
             }
-
-            mask[y as usize * image_width + x as usize] = true;
         }
     }
 }
 
-fn stroke_bounds(
-    image_width: usize,
-    image_height: usize,
-    stroke: &DrawStroke,
-) -> Option<(usize, usize, usize, usize)> {
-    let mut min_x = f32::INFINITY;
-    let mut min_y = f32::INFINITY;
-    let mut max_x = f32::NEG_INFINITY;
-    let mut max_y = f32::NEG_INFINITY;
-    let padding = stroke.width / 2.0 + 2.0;
+fn ellipse_points(start: Pos2, end: Pos2, count: usize) -> Vec<Pos2> {
+    let rect = Rect::from_two_pos(start, end);
+    let center = rect.center();
+    let radius_x = rect.width().abs() / 2.0;
+    let radius_y = rect.height().abs() / 2.0;
 
-    for point in &stroke.points {
+    (0..count)
+        .map(|index| {
+            let angle = (index as f32 / count as f32) * std::f32::consts::TAU;
+            Pos2::new(
+                center.x + radius_x * angle.cos(),
+                center.y + radius_y * angle.sin(),
+            )
+        })
+        .collect()
+}
+
+fn point_in_ellipse(point: Pos2, start: Pos2, end: Pos2) -> bool {
+    let rect = Rect::from_two_pos(start, end);
+    let center = rect.center();
+    let radius_x = (rect.width().abs() / 2.0).max(1.0);
+    let radius_y = (rect.height().abs() / 2.0).max(1.0);
+    let dx = (point.x - center.x) / radius_x;
+    let dy = (point.y - center.y) / radius_y;
+    dx * dx + dy * dy <= 1.0
+}
+
+fn polygon_bounds(points: &[Pos2], padding: f32) -> Option<Rect> {
+    let first = points.first()?;
+    let mut min_x = first.x;
+    let mut min_y = first.y;
+    let mut max_x = first.x;
+    let mut max_y = first.y;
+
+    for point in points {
         min_x = min_x.min(point.x);
         min_y = min_y.min(point.y);
         max_x = max_x.max(point.x);
         max_y = max_y.max(point.y);
     }
 
-    if !min_x.is_finite() {
-        return None;
-    }
-
-    let left = (min_x - padding).floor().max(0.0) as usize;
-    let top = (min_y - padding).floor().max(0.0) as usize;
-    let right = (max_x + padding).ceil().min((image_width - 1) as f32) as usize;
-    let bottom = (max_y + padding).ceil().min((image_height - 1) as f32) as usize;
-
-    Some((left, top, right, bottom))
+    Some(Rect::from_min_max(
+        Pos2::new(min_x - padding, min_y - padding),
+        Pos2::new(max_x + padding, max_y + padding),
+    ))
 }
 
 fn point_in_polygon(point: Pos2, polygon: &[Pos2]) -> bool {
@@ -228,4 +450,15 @@ fn point_in_polygon(point: Pos2, polygon: &[Pos2]) -> bool {
     }
 
     inside
+}
+
+fn distance_to_segment(point: Pos2, start: Pos2, end: Pos2) -> f32 {
+    let segment = end - start;
+    let length_sq = segment.length_sq();
+    if length_sq <= f32::EPSILON {
+        return point.distance(start);
+    }
+
+    let t = ((point - start).dot(segment) / length_sq).clamp(0.0, 1.0);
+    point.distance(start + segment * t)
 }

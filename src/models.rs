@@ -15,8 +15,32 @@ pub struct ImageCrop {
 }
 
 #[derive(Clone)]
-pub struct DrawStroke {
-    pub points: Vec<Pos2>,
+pub struct DrawStyle {
     pub color: Color32,
     pub width: f32,
+}
+
+#[derive(Clone)]
+pub enum DrawShape {
+    Freehand {
+        points: Vec<Pos2>,
+        style: DrawStyle,
+    },
+    Rectangle {
+        start: Pos2,
+        end: Pos2,
+        style: DrawStyle,
+    },
+    Ellipse {
+        start: Pos2,
+        end: Pos2,
+        style: DrawStyle,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DrawingTool {
+    Freehand,
+    Rectangle,
+    Ellipse,
 }
