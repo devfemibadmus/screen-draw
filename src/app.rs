@@ -353,15 +353,16 @@ impl ScreenDrawApp {
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 Frame::default()
-                    .fill(Color32::from_rgb(28, 28, 28))
-                    .stroke(Stroke::new(1.0, Color32::from_rgb(92, 92, 92)))
-                    .corner_radius(CornerRadius::same(8))
-                    .inner_margin(Margin::symmetric(7, 6))
+                    .fill(Color32::from_rgb(26, 26, 24))
+                    .stroke(Stroke::new(1.0, Color32::from_rgb(76, 74, 68)))
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(Margin::symmetric(9, 7))
                     .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
+                        ui.spacing_mut().item_spacing = Vec2::new(10.0, 0.0);
                         ui.horizontal(|ui| {
-                            if toolbar_button(
+                            if icon_button(
                                 ui,
+                                ToolbarIcon::Freehand,
                                 "Free hand",
                                 self.current_tool == DrawingTool::Freehand,
                             )
@@ -370,8 +371,9 @@ impl ScreenDrawApp {
                                 self.current_tool = DrawingTool::Freehand;
                             }
 
-                            if toolbar_button(
+                            if icon_button(
                                 ui,
+                                ToolbarIcon::Square,
                                 "Square",
                                 self.current_tool == DrawingTool::Rectangle,
                             )
@@ -380,8 +382,9 @@ impl ScreenDrawApp {
                                 self.current_tool = DrawingTool::Rectangle;
                             }
 
-                            if toolbar_button(
+                            if icon_button(
                                 ui,
+                                ToolbarIcon::Circle,
                                 "Circle",
                                 self.current_tool == DrawingTool::Ellipse,
                             )
@@ -390,16 +393,18 @@ impl ScreenDrawApp {
                                 self.current_tool = DrawingTool::Ellipse;
                             }
 
-                            ui.separator();
+                            ui.add_space(8.0);
+                            vertical_divider(ui);
+                            ui.add_space(8.0);
 
-                            if toolbar_button(ui, "Undo", false).clicked() {
+                            if icon_button(ui, ToolbarIcon::Undo, "Undo", false).clicked() {
                                 self.shapes.clear();
                                 self.active_shape = None;
                                 self.drag_mode = DragMode::None;
                                 self.selected_shape = None;
                             }
 
-                            if toolbar_button(ui, "X", false).clicked() {
+                            if icon_button(ui, ToolbarIcon::Close, "Close", false).clicked() {
                                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                             }
                         });
@@ -414,26 +419,119 @@ impl ScreenDrawApp {
     }
 }
 
-fn toolbar_button(ui: &mut egui::Ui, text: &str, selected: bool) -> egui::Response {
+#[derive(Clone, Copy)]
+enum ToolbarIcon {
+    Freehand,
+    Square,
+    Circle,
+    Undo,
+    Close,
+}
+
+fn icon_button(
+    ui: &mut egui::Ui,
+    icon: ToolbarIcon,
+    tooltip: &str,
+    selected: bool,
+) -> egui::Response {
     let fill = if selected {
-        Color32::from_rgb(23, 92, 211)
+        Color32::from_rgb(196, 116, 42)
     } else {
-        Color32::from_rgb(37, 37, 37)
+        Color32::from_rgb(38, 38, 35)
     };
 
     let stroke = if selected {
-        Stroke::new(1.5, Color32::from_rgb(126, 183, 255))
+        Stroke::new(1.5, Color32::from_rgb(255, 184, 94))
     } else {
-        Stroke::new(1.0, Color32::from_rgb(78, 78, 78))
+        Stroke::new(1.0, Color32::from_rgb(82, 80, 73))
     };
 
-    ui.add(
-        egui::Button::new(RichText::new(text).color(Color32::WHITE).strong())
-            .fill(fill)
-            .stroke(stroke)
-            .corner_radius(CornerRadius::same(5))
-            .min_size(Vec2::new(48.0, 32.0)),
-    )
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(40.0, 36.0), Sense::click());
+    let fill = if response.hovered() && !selected {
+        Color32::from_rgb(50, 49, 44)
+    } else {
+        fill
+    };
+
+    ui.painter().rect_filled(rect, 7.0, fill);
+    ui.painter()
+        .rect_stroke(rect, 7.0, stroke, egui::StrokeKind::Middle);
+    paint_toolbar_icon(ui.painter(), rect, icon);
+
+    response.on_hover_text(tooltip)
+}
+
+fn paint_toolbar_icon(painter: &Painter, rect: Rect, icon: ToolbarIcon) {
+    let color = Color32::WHITE;
+    let stroke = Stroke::new(1.8, color);
+    let center = rect.center();
+
+    match icon {
+        ToolbarIcon::Freehand => {
+            let points = vec![
+                Pos2::new(rect.left() + 10.0, center.y + 5.0),
+                Pos2::new(rect.left() + 15.0, center.y - 3.0),
+                Pos2::new(rect.left() + 20.0, center.y + 2.0),
+                Pos2::new(rect.left() + 25.0, center.y - 5.0),
+                Pos2::new(rect.left() + 30.0, center.y + 3.0),
+            ];
+            painter.add(egui::Shape::line(points, stroke));
+        }
+        ToolbarIcon::Square => {
+            let icon_rect = Rect::from_center_size(center, Vec2::new(17.0, 17.0));
+            painter.rect_stroke(icon_rect, 1.5, stroke, egui::StrokeKind::Middle);
+        }
+        ToolbarIcon::Circle => {
+            painter.circle_stroke(center, 9.0, stroke);
+        }
+        ToolbarIcon::Undo => {
+            let arc = vec![
+                Pos2::new(center.x + 8.0, center.y - 5.0),
+                Pos2::new(center.x + 2.0, center.y - 9.0),
+                Pos2::new(center.x - 6.0, center.y - 7.0),
+                Pos2::new(center.x - 10.0, center.y),
+                Pos2::new(center.x - 5.0, center.y + 7.0),
+                Pos2::new(center.x + 5.0, center.y + 6.0),
+            ];
+            painter.add(egui::Shape::line(arc, stroke));
+            painter.line_segment(
+                [
+                    Pos2::new(center.x - 6.0, center.y - 7.0),
+                    Pos2::new(center.x - 5.0, center.y - 14.0),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(center.x - 6.0, center.y - 7.0),
+                    Pos2::new(center.x - 13.0, center.y - 7.0),
+                ],
+                stroke,
+            );
+        }
+        ToolbarIcon::Close => {
+            painter.line_segment(
+                [
+                    Pos2::new(center.x - 7.0, center.y - 7.0),
+                    Pos2::new(center.x + 7.0, center.y + 7.0),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(center.x + 7.0, center.y - 7.0),
+                    Pos2::new(center.x - 7.0, center.y + 7.0),
+                ],
+                stroke,
+            );
+        }
+    }
+}
+
+fn vertical_divider(ui: &mut egui::Ui) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(1.0, 28.0), Sense::hover());
+    ui.painter()
+        .rect_filled(rect, 0.5, Color32::from_rgb(70, 68, 62));
 }
 
 fn shape_is_valid(shape: &DrawShape) -> bool {
