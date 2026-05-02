@@ -313,9 +313,8 @@ impl ScreenDrawApp {
                     points.push(point);
                 }
             }
-            Some(DrawShape::Rectangle { start, end, .. })
-            | Some(DrawShape::Ellipse { start, end, .. }) => {
-                *end = constrained_square_end(*start, point);
+            Some(DrawShape::Rectangle { end, .. }) | Some(DrawShape::Ellipse { end, .. }) => {
+                *end = point;
             }
             None => {}
         }
@@ -421,26 +420,6 @@ fn shape_is_valid(shape: &DrawShape) -> bool {
             start.distance(*end) >= 4.0
         }
     }
-}
-
-fn constrained_square_end(start: Pos2, current: Pos2) -> Pos2 {
-    let delta = current - start;
-    let side = delta.x.abs().max(delta.y.abs());
-    let sign_x = if delta.x < 0.0 {
-        -1.0
-    } else if delta.x > 0.0 {
-        1.0
-    } else {
-        0.0
-    };
-    let sign_y = if delta.y < 0.0 {
-        -1.0
-    } else if delta.y > 0.0 {
-        1.0
-    } else {
-        0.0
-    };
-    Pos2::new(start.x + side * sign_x, start.y + side * sign_y)
 }
 
 fn image_to_screen(pos: Pos2, rect: Rect, scale: f32) -> Pos2 {
