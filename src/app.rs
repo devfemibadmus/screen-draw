@@ -34,6 +34,9 @@ pub struct ScreenDrawApp {
     shape_menu_open: bool,
     shape_menu_anchor: Option<Rect>,
     shape_menu_rect: Option<Rect>,
+    close_menu_open: bool,
+    close_menu_anchor: Option<Rect>,
+    close_menu_rect: Option<Rect>,
     fill_mode: FillMode,
     tool_color: Color32,
     tool_width: f32,
@@ -66,6 +69,9 @@ impl ScreenDrawApp {
             shape_menu_open: false,
             shape_menu_anchor: None,
             shape_menu_rect: None,
+            close_menu_open: false,
+            close_menu_anchor: None,
+            close_menu_rect: None,
             fill_mode: FillMode::Inside,
             tool_color: Color32::from_rgb(255, 64, 64),
             tool_width: 1.5,
@@ -599,6 +605,8 @@ impl eframe::App for ScreenDrawApp {
 
 impl ScreenDrawApp {
     fn show_floating_toolbar(&mut self, ctx: &Context) {
+        let mut clear_clicked = false;
+
         egui::Area::new(egui::Id::new("floating_toolbar"))
             .anchor(Align2::CENTER_TOP, Vec2::new(0.0, 18.0))
             .order(egui::Order::Foreground)
@@ -636,15 +644,9 @@ impl ScreenDrawApp {
                             vertical_divider(ui);
                             ui.add_space(8.0);
 
-                            if action_button(ui, ToolbarAction::Undo).clicked() {
-                                self.shapes.clear();
-                                self.active_shape = None;
-                                self.drag_mode = DragMode::None;
-                                self.selected_shape = None;
-                                self.preview_dirty = true;
-                            }
-
-                            if action_button(ui, ToolbarAction::Close).clicked() {
+                            let close_response = action_button(ui, ToolbarAction::Close);
+                            self.update_close_menu_state(ctx, close_response.rect);
+                            if close_response.clicked() {
                                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                             }
                         });
@@ -657,7 +659,78 @@ impl ScreenDrawApp {
                     });
             });
 
+        clear_clicked = self.show_close_dropdown(ctx) || clear_clicked;
+
+        if clear_clicked {
+            self.clear_drawings();
+        }
+
         self.show_shape_tool_dropdown(ctx);
+    }
+
+    fn update_close_menu_state(&mut self, ctx: &Context, close_rect: Rect) {
+        let pointer = ctx.input(|input| input.pointer.hover_pos());
+        let over_button = pointer.is_some_and(|pos| close_rect.contains(pos));
+        let over_menu = pointer.is_some_and(|pos| {
+            self.close_menu_rect
+                .is_some_and(|menu_rect| menu_rect.contains(pos))
+        });
+
+        self.close_menu_open = over_button || over_menu;
+        if over_button {
+            self.close_menu_anchor = Some(Rect::from_min_max(
+                Pos2::new(close_rect.left() - TOOLBAR_SIDE_MARGIN, close_rect.top()),
+                Pos2::new(
+                    close_rect.right() + TOOLBAR_SIDE_MARGIN,
+                    close_rect.bottom(),
+                ),
+            ));
+        }
+        if !self.close_menu_open {
+            self.close_menu_anchor = None;
+            self.close_menu_rect = None;
+        }
+    }
+
+    fn show_close_dropdown(&mut self, ctx: &Context) -> bool {
+        if !self.close_menu_open {
+            return false;
+        }
+
+        let Some(anchor) = self.close_menu_anchor else {
+            return false;
+        };
+
+        let mut clicked = false;
+
+        let area_response = egui::Area::new(egui::Id::new("clear_under_close"))
+            .fixed_pos(Pos2::new(anchor.left(), anchor.bottom()))
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                Frame::default()
+                    .fill(Color32::from_rgb(26, 26, 24))
+                    .stroke(Stroke::new(1.0, Color32::from_rgb(76, 74, 68)))
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(Margin::symmetric(9, 7))
+                    .show(ui, |ui| {
+                        ui.set_min_width(anchor.width() - 18.0);
+                        if action_button(ui, ToolbarAction::Undo).clicked() {
+                            clicked = true;
+                        }
+                    });
+            });
+
+        self.close_menu_rect = Some(area_response.response.rect);
+
+        clicked
+    }
+
+    fn clear_drawings(&mut self) {
+        self.shapes.clear();
+        self.active_shape = None;
+        self.drag_mode = DragMode::None;
+        self.selected_shape = None;
+        self.preview_dirty = true;
     }
 
     fn update_shape_menu_state(
