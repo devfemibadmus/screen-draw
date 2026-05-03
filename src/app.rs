@@ -9,7 +9,7 @@ use crate::drawing::{
     paint_shape, resize_handle_at, resize_shape, screen_to_image, shape_bounds, translate_shape,
 };
 use crate::image_ops::{copy_rgba_to_clipboard, crop_image_to_mask};
-use crate::input::shortcuts::copy_shortcut_pressed;
+use crate::input::shortcuts::{copy_shortcut_pressed, paste_shortcut_pressed};
 use crate::models::{DrawShape, DrawStyle, DrawingTool, ResizeHandle, ScreenshotImage};
 use crate::selection::crop::mask_bounds;
 use crate::ui::toolbar::{ToolbarAction, action_button, tool_button, vertical_divider};
@@ -21,6 +21,7 @@ pub struct ScreenDrawApp {
     active_shape: Option<DrawShape>,
     drag_mode: DragMode,
     selected_shape: Option<usize>,
+    copied_shape: Option<DrawShape>,
     current_tool: DrawingTool,
     tool_color: Color32,
     tool_width: f32,
@@ -46,6 +47,7 @@ impl ScreenDrawApp {
             active_shape: None,
             drag_mode: DragMode::None,
             selected_shape: None,
+            copied_shape: None,
             current_tool: DrawingTool::Freehand,
             tool_color: Color32::from_rgb(255, 64, 64),
             tool_width: 5.0,
@@ -67,6 +69,7 @@ impl ScreenDrawApp {
                 self.active_shape = None;
                 self.drag_mode = DragMode::None;
                 self.selected_shape = None;
+                self.copied_shape = None;
                 self.status = "Screenshot captured. Draw, then press Ctrl+C.".to_owned();
             }
             Err(error) => {
@@ -311,6 +314,7 @@ impl ScreenDrawApp {
             .clamp(viewport.left() + 10.0, viewport.right() - size.x - 10.0);
 
         let mut copy_clicked = false;
+        let mut paste_clicked = false;
         let mut remove_clicked = false;
 
         egui::Area::new(egui::Id::new("selected_shape_actions"))
@@ -329,6 +333,12 @@ impl ScreenDrawApp {
                                 copy_clicked = true;
                             }
 
+                            if self.copied_shape.is_some()
+                                && mini_action_button(ui, MiniActionIcon::Paste, "Paste").clicked()
+                            {
+                                paste_clicked = true;
+                            }
+
                             if mini_action_button(ui, MiniActionIcon::Remove, "Remove").clicked() {
                                 remove_clicked = true;
                             }
@@ -338,9 +348,16 @@ impl ScreenDrawApp {
 
         if copy_clicked {
             match self.copy_selected_shape(index) {
-                Ok(()) => self.status = "Copied selected area.".to_owned(),
+                Ok(()) => {
+                    self.copied_shape = self.shapes.get(index).cloned();
+                    self.status = "Copied selected area.".to_owned();
+                }
                 Err(error) => self.status = format!("Clipboard copy failed: {error}"),
             }
+        }
+
+        if paste_clicked {
+            self.paste_copied_shape();
         }
 
         if remove_clicked && index < self.shapes.len() {
@@ -363,6 +380,20 @@ impl ScreenDrawApp {
         let crop = mask_bounds(&mask, base.width)
             .ok_or_else(|| "selected shape has no captured area".to_owned())?;
         copy_rgba_to_clipboard(crop_image_to_mask(base, crop, &mask))
+    }
+
+    fn paste_copied_shape(&mut self) {
+        let Some(mut shape) = self.copied_shape.clone() else {
+            self.status = "No copied shape to paste.".to_owned();
+            return;
+        };
+
+        translate_shape(&mut shape, Vec2::new(18.0, 18.0));
+        self.shapes.push(shape.clone());
+        self.copied_shape = Some(shape);
+        self.selected_shape = Some(self.shapes.len() - 1);
+        self.drag_mode = DragMode::None;
+        self.status = "Pasted copied shape.".to_owned();
     }
 
     fn new_shape(&self, start: Pos2) -> DrawShape {
@@ -434,6 +465,10 @@ impl eframe::App for ScreenDrawApp {
 
         if ctx.input_mut(copy_shortcut_pressed) {
             self.copy_to_clipboard_and_close(ctx);
+        }
+
+        if ctx.input_mut(paste_shortcut_pressed) {
+            self.paste_copied_shape();
         }
 
         egui::CentralPanel::default()
@@ -515,6 +550,7 @@ fn image_to_screen(pos: Pos2, rect: Rect, scale: f32) -> Pos2 {
 #[derive(Clone, Copy)]
 enum MiniActionIcon {
     Copy,
+    Paste,
     Remove,
 }
 
@@ -556,6 +592,48 @@ fn paint_mini_action_icon(painter: &Painter, rect: Rect, icon: MiniActionIcon) {
             painter.rect_stroke(back, 1.5, stroke, egui::StrokeKind::Middle);
             painter.rect_filled(front, 1.5, Color32::from_rgb(38, 38, 35));
             painter.rect_stroke(front, 1.5, stroke, egui::StrokeKind::Middle);
+        }
+        MiniActionIcon::Paste => {
+            let board = Rect::from_min_size(
+                Pos2::new(center.x - 7.0, center.y - 6.0),
+                Vec2::new(14.0, 14.0),
+            );
+            painter.rect_stroke(board, 1.5, stroke, egui::StrokeKind::Middle);
+            painter.line_segment(
+                [
+                    Pos2::new(center.x - 3.5, center.y - 9.0),
+                    Pos2::new(center.x + 3.5, center.y - 9.0),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(center.x - 3.5, center.y - 9.0),
+                    Pos2::new(center.x - 5.0, center.y - 5.0),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(center.x + 3.5, center.y - 9.0),
+                    Pos2::new(center.x + 5.0, center.y - 5.0),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(center.x - 3.5, center.y + 1.0),
+                    Pos2::new(center.x + 3.5, center.y + 1.0),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(center.x - 3.5, center.y + 5.0),
+                    Pos2::new(center.x + 3.5, center.y + 5.0),
+                ],
+                stroke,
+            );
         }
         MiniActionIcon::Remove => {
             let lid_y = center.y - 8.0;
