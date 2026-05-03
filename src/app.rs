@@ -10,9 +10,11 @@ use crate::drawing::{
 };
 use crate::image_ops::{copy_rgba_to_clipboard, crop_image_to_mask};
 use crate::input::shortcuts::{copy_shortcut_pressed, paste_shortcut_pressed};
-use crate::models::{DrawShape, DrawStyle, DrawingTool, ResizeHandle, ScreenshotImage};
+use crate::models::{DrawShape, DrawStyle, DrawingTool, FillMode, ResizeHandle, ScreenshotImage};
 use crate::selection::crop::mask_bounds;
-use crate::ui::toolbar::{ToolbarAction, action_button, tool_button, vertical_divider};
+use crate::ui::toolbar::{
+    ToolbarAction, action_button, fill_mode_button, tool_button, vertical_divider,
+};
 
 pub struct ScreenDrawApp {
     screenshot: Option<ScreenshotImage>,
@@ -23,6 +25,7 @@ pub struct ScreenDrawApp {
     selected_shape: Option<usize>,
     copied_shape: Option<DrawShape>,
     current_tool: DrawingTool,
+    fill_mode: FillMode,
     tool_color: Color32,
     tool_width: f32,
     status: String,
@@ -49,6 +52,7 @@ impl ScreenDrawApp {
             selected_shape: None,
             copied_shape: None,
             current_tool: DrawingTool::Freehand,
+            fill_mode: FillMode::Inside,
             tool_color: Color32::from_rgb(255, 64, 64),
             tool_width: 1.5,
             status: "Draw on the screenshot.".to_owned(),
@@ -86,14 +90,51 @@ impl ScreenDrawApp {
     }
 
     fn export_image(&self) -> Result<ScreenshotImage, String> {
-        let mask = self.drawn_mask()?;
-        let crop = mask_bounds(&mask, self.screenshot.as_ref().unwrap().width)
-            .ok_or_else(|| "draw on the screenshot first".to_owned())?;
+        let inside_mask = self.drawn_mask()?;
         let Some(base) = &self.screenshot else {
             return Err("capture a screenshot first".to_owned());
         };
+        if !inside_mask.iter().any(|selected| *selected) {
+            return Ok(ScreenshotImage {
+                width: base.width,
+                height: base.height,
+                rgba: base.rgba.clone(),
+            });
+        }
+
+        let mask = self.output_mask(&inside_mask);
+        let crop = self
+            .output_crop(&inside_mask, &mask, base.width, base.height)
+            .ok_or_else(|| "draw on the screenshot first".to_owned())?;
 
         Ok(crop_image_to_mask(base, crop, &mask))
+    }
+
+    fn output_mask(&self, inside_mask: &[bool]) -> Vec<bool> {
+        match self.fill_mode {
+            FillMode::Inside => inside_mask.to_vec(),
+            FillMode::Outside => inside_mask.iter().map(|selected| !selected).collect(),
+        }
+    }
+
+    fn output_crop(
+        &self,
+        inside_mask: &[bool],
+        output_mask: &[bool],
+        image_width: usize,
+        image_height: usize,
+    ) -> Option<crate::models::ImageCrop> {
+        match self.fill_mode {
+            FillMode::Inside => mask_bounds(output_mask, image_width),
+            FillMode::Outside => {
+                mask_bounds(inside_mask, image_width).map(|_| crate::models::ImageCrop {
+                    x: 0,
+                    y: 0,
+                    width: image_width,
+                    height: image_height,
+                })
+            }
+        }
     }
 
     fn drawn_mask(&self) -> Result<Vec<bool>, String> {
@@ -165,10 +206,11 @@ impl ScreenDrawApp {
 
     fn preview_image(&self, screenshot: &ScreenshotImage) -> ColorImage {
         let mut rgba = screenshot.rgba.clone();
-        let mask = self
+        let inside_mask = self
             .drawn_mask()
             .unwrap_or_else(|_| vec![false; screenshot.width * screenshot.height]);
-        let has_selection = mask.iter().any(|selected| *selected);
+        let has_selection = inside_mask.iter().any(|selected| *selected);
+        let mask = self.output_mask(&inside_mask);
 
         for pixel_index in 0..(screenshot.width * screenshot.height) {
             if has_selection && mask[pixel_index] {
@@ -412,7 +454,10 @@ impl ScreenDrawApp {
 
         let mut mask = vec![false; base.width * base.height];
         mark_filled_shape(&mut mask, base.width, base.height, shape);
-        let crop = mask_bounds(&mask, base.width)
+        let inside_mask = mask;
+        let mask = self.output_mask(&inside_mask);
+        let crop = self
+            .output_crop(&inside_mask, &mask, base.width, base.height)
             .ok_or_else(|| "selected shape has no captured area".to_owned())?;
         copy_rgba_to_clipboard(crop_image_to_mask(base, crop, &mask))
     }
@@ -541,6 +586,17 @@ impl ScreenDrawApp {
 
                             if tool_button(ui, DrawingTool::Ellipse, self.current_tool).clicked() {
                                 self.current_tool = DrawingTool::Ellipse;
+                            }
+
+                            ui.add_space(8.0);
+                            vertical_divider(ui);
+                            ui.add_space(8.0);
+
+                            if fill_mode_button(ui, self.fill_mode).clicked() {
+                                self.fill_mode = match self.fill_mode {
+                                    FillMode::Inside => FillMode::Outside,
+                                    FillMode::Outside => FillMode::Inside,
+                                };
                             }
 
                             ui.add_space(8.0);

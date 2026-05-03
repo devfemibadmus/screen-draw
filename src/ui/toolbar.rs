@@ -2,7 +2,7 @@ use eframe::egui::{
     self, Color32, Painter, Pos2, Rect, Response, RichText, Sense, Stroke, Ui, Vec2,
 };
 
-use crate::models::DrawingTool;
+use crate::models::{DrawingTool, FillMode};
 
 #[derive(Clone, Copy)]
 pub enum ToolbarAction {
@@ -15,6 +15,8 @@ enum ToolbarIcon {
     Freehand,
     Square,
     Circle,
+    FillInside,
+    FillOutside,
     Undo,
     Close,
 }
@@ -36,6 +38,15 @@ pub fn action_button(ui: &mut Ui, action: ToolbarAction) -> Response {
     };
 
     icon_button(ui, icon, tooltip, false)
+}
+
+pub fn fill_mode_button(ui: &mut Ui, fill_mode: FillMode) -> Response {
+    let (icon, tooltip) = match fill_mode {
+        FillMode::Inside => (ToolbarIcon::FillInside, "PNG captures inside shape"),
+        FillMode::Outside => (ToolbarIcon::FillOutside, "PNG captures outside shape"),
+    };
+
+    icon_button(ui, icon, tooltip, true)
 }
 
 pub fn vertical_divider(ui: &mut Ui) {
@@ -94,6 +105,14 @@ fn paint_toolbar_icon(painter: &Painter, rect: Rect, icon: ToolbarIcon) {
         }
         ToolbarIcon::Circle => {
             painter.circle_stroke(center, 9.0, stroke);
+        }
+        ToolbarIcon::FillInside => {
+            painter.circle_stroke(center, 9.0, stroke);
+            painter.circle_filled(center, 4.0, Color32::WHITE);
+        }
+        ToolbarIcon::FillOutside => {
+            painter.circle_filled(center, 9.0, Color32::WHITE);
+            painter.circle_filled(center, 4.5, Color32::from_rgb(196, 116, 42));
         }
         ToolbarIcon::Undo => {
             let arc = vec![

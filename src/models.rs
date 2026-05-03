@@ -45,6 +45,12 @@ pub enum DrawingTool {
     Ellipse,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FillMode {
+    Inside,
+    Outside,
+}
+
 #[derive(Clone, Copy)]
 pub enum ResizeHandle {
     TopLeft,
