@@ -1,6 +1,6 @@
 use eframe::egui::{
-    self, Align2, Color32, ColorImage, Context, CornerRadius, Frame, Margin, Painter, Pos2, Rect,
-    Sense, Stroke, TextureHandle, TextureOptions, Vec2,
+    self, Align2, Color32, ColorImage, Context, CornerRadius, CursorIcon, Frame, Margin, Painter,
+    Pos2, Rect, Sense, Stroke, TextureHandle, TextureOptions, Vec2,
 };
 
 use crate::capture::capture_first_screen;
@@ -157,6 +157,7 @@ impl ScreenDrawApp {
         }
 
         self.handle_drawing(rect, scale, &response);
+        self.update_canvas_cursor(ui.ctx(), rect, scale, &response);
         self.paint_shapes(ui.painter(), rect, scale);
         self.paint_resize_handles(ui.painter(), rect, scale);
         self.show_selected_shape_actions(ui.ctx(), rect, scale);
@@ -175,9 +176,9 @@ impl ScreenDrawApp {
             }
 
             let channel_index = pixel_index * 4;
-            rgba[channel_index] = ((rgba[channel_index] as f32) * 0.36) as u8;
-            rgba[channel_index + 1] = ((rgba[channel_index + 1] as f32) * 0.36) as u8;
-            rgba[channel_index + 2] = ((rgba[channel_index + 2] as f32) * 0.36) as u8;
+            rgba[channel_index] = ((rgba[channel_index] as f32) * 0.62) as u8;
+            rgba[channel_index + 1] = ((rgba[channel_index + 1] as f32) * 0.62) as u8;
+            rgba[channel_index + 2] = ((rgba[channel_index + 2] as f32) * 0.62) as u8;
         }
 
         ColorImage::from_rgba_unmultiplied([screenshot.width, screenshot.height], &rgba)
@@ -235,6 +236,40 @@ impl ScreenDrawApp {
                 }
             }
             self.drag_mode = DragMode::None;
+        }
+    }
+
+    fn update_canvas_cursor(
+        &self,
+        ctx: &Context,
+        rect: Rect,
+        scale: f32,
+        response: &egui::Response,
+    ) {
+        let active_cursor = match self.drag_mode {
+            DragMode::Moving { .. } => Some(CursorIcon::Grabbing),
+            DragMode::Resizing { handle, .. } => Some(resize_cursor(handle)),
+            DragMode::Drawing | DragMode::None => None,
+        };
+
+        if let Some(cursor) = active_cursor {
+            ctx.set_cursor_icon(cursor);
+            return;
+        }
+
+        if !response.hovered() {
+            return;
+        }
+
+        let Some(pos) = response.hover_pos() else {
+            return;
+        };
+        let image_pos = screen_to_image(pos, rect, scale);
+
+        if let Some((_, handle)) = self.hit_resize_handle(image_pos, scale) {
+            ctx.set_cursor_icon(resize_cursor(handle));
+        } else if self.hit_shape(image_pos).is_some() {
+            ctx.set_cursor_icon(CursorIcon::Grab);
         }
     }
 
@@ -545,6 +580,19 @@ fn shape_is_valid(shape: &DrawShape) -> bool {
 
 fn image_to_screen(pos: Pos2, rect: Rect, scale: f32) -> Pos2 {
     Pos2::new(rect.min.x + pos.x * scale, rect.min.y + pos.y * scale)
+}
+
+fn resize_cursor(handle: ResizeHandle) -> CursorIcon {
+    match handle {
+        ResizeHandle::TopLeft => CursorIcon::ResizeNorthWest,
+        ResizeHandle::Top => CursorIcon::ResizeNorth,
+        ResizeHandle::TopRight => CursorIcon::ResizeNorthEast,
+        ResizeHandle::Right => CursorIcon::ResizeEast,
+        ResizeHandle::BottomRight => CursorIcon::ResizeSouthEast,
+        ResizeHandle::Bottom => CursorIcon::ResizeSouth,
+        ResizeHandle::BottomLeft => CursorIcon::ResizeSouthWest,
+        ResizeHandle::Left => CursorIcon::ResizeWest,
+    }
 }
 
 #[derive(Clone, Copy)]
