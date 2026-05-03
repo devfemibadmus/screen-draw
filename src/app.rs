@@ -19,6 +19,7 @@ use crate::ui::toolbar::{
 pub struct ScreenDrawApp {
     screenshot: Option<ScreenshotImage>,
     texture: Option<TextureHandle>,
+    preview_dirty: bool,
     shapes: Vec<DrawShape>,
     active_shape: Option<DrawShape>,
     drag_mode: DragMode,
@@ -46,6 +47,7 @@ impl ScreenDrawApp {
         let mut app = Self {
             screenshot: None,
             texture: None,
+            preview_dirty: false,
             shapes: Vec::new(),
             active_shape: None,
             drag_mode: DragMode::None,
@@ -69,6 +71,7 @@ impl ScreenDrawApp {
                 self.texture =
                     Some(ctx.load_texture("screenshot", color_image, TextureOptions::LINEAR));
                 self.screenshot = Some(image);
+                self.preview_dirty = false;
                 self.shapes.clear();
                 self.active_shape = None;
                 self.drag_mode = DragMode::None;
@@ -175,11 +178,6 @@ impl ScreenDrawApp {
             return;
         };
 
-        let preview_image = self.preview_image(screenshot);
-        if let Some(texture) = self.texture.as_mut() {
-            texture.set(preview_image, TextureOptions::LINEAR);
-        }
-
         let available = ui.available_size();
         let image_size = Vec2::new(screenshot.width as f32, screenshot.height as f32);
         let scale = (available.x / image_size.x)
@@ -198,6 +196,7 @@ impl ScreenDrawApp {
         }
 
         self.handle_drawing(rect, scale, &response);
+        self.update_preview_texture_if_needed();
         self.update_canvas_cursor(ui.ctx(), rect, scale, &response);
         self.paint_shapes(ui.painter(), rect, scale);
         self.paint_resize_handles(ui.painter(), rect, scale);
@@ -256,11 +255,13 @@ impl ScreenDrawApp {
                         if let Some(shape) = self.shapes.get_mut(*index) {
                             translate_shape(shape, image_pos - *last_pos);
                             *last_pos = image_pos;
+                            self.preview_dirty = true;
                         }
                     }
                     DragMode::Resizing { index, handle } => {
                         if let Some(shape) = self.shapes.get_mut(*index) {
                             resize_shape(shape, *handle, image_pos);
+                            self.preview_dirty = true;
                         }
                     }
                     DragMode::None => {}
@@ -274,11 +275,27 @@ impl ScreenDrawApp {
                     if shape_is_valid(&shape) {
                         self.shapes.push(shape);
                         self.selected_shape = Some(self.shapes.len() - 1);
+                        self.preview_dirty = true;
                     }
                 }
             }
             self.drag_mode = DragMode::None;
         }
+    }
+
+    fn update_preview_texture_if_needed(&mut self) {
+        if !self.preview_dirty || !matches!(self.drag_mode, DragMode::None) {
+            return;
+        }
+
+        let Some(screenshot) = &self.screenshot else {
+            return;
+        };
+        let preview_image = self.preview_image(screenshot);
+        if let Some(texture) = self.texture.as_mut() {
+            texture.set(preview_image, TextureOptions::LINEAR);
+        }
+        self.preview_dirty = false;
     }
 
     fn update_canvas_cursor(
@@ -441,6 +458,7 @@ impl ScreenDrawApp {
             self.shapes.remove(index);
             self.selected_shape = None;
             self.drag_mode = DragMode::None;
+            self.preview_dirty = true;
         }
     }
 
@@ -473,6 +491,7 @@ impl ScreenDrawApp {
         self.copied_shape = Some(shape);
         self.selected_shape = Some(self.shapes.len() - 1);
         self.drag_mode = DragMode::None;
+        self.preview_dirty = true;
         self.status = "Pasted copied shape.".to_owned();
     }
 
@@ -597,6 +616,7 @@ impl ScreenDrawApp {
                                     FillMode::Inside => FillMode::Outside,
                                     FillMode::Outside => FillMode::Inside,
                                 };
+                                self.preview_dirty = true;
                             }
 
                             ui.add_space(8.0);
@@ -608,6 +628,7 @@ impl ScreenDrawApp {
                                 self.active_shape = None;
                                 self.drag_mode = DragMode::None;
                                 self.selected_shape = None;
+                                self.preview_dirty = true;
                             }
 
                             if action_button(ui, ToolbarAction::Close).clicked() {
