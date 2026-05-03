@@ -15,8 +15,7 @@ enum ToolbarIcon {
     Freehand,
     Square,
     Circle,
-    FillInside,
-    FillOutside,
+    Fill,
     Clear,
     Close,
 }
@@ -41,12 +40,14 @@ pub fn action_button(ui: &mut Ui, action: ToolbarAction) -> Response {
 }
 
 pub fn fill_mode_button(ui: &mut Ui, fill_mode: FillMode) -> Response {
-    let (icon, tooltip) = match fill_mode {
-        FillMode::Inside => (ToolbarIcon::FillInside, "PNG captures inside shape"),
-        FillMode::Outside => (ToolbarIcon::FillOutside, "PNG captures outside shape"),
+    let selected = fill_mode == FillMode::Inside;
+    let tooltip = if selected {
+        "Fill inside"
+    } else {
+        "No fill inside"
     };
 
-    icon_button(ui, icon, tooltip, true)
+    fill_icon_button(ui, ToolbarIcon::Fill, tooltip, selected)
 }
 
 pub fn vertical_divider(ui: &mut Ui) {
@@ -83,8 +84,37 @@ fn icon_button(ui: &mut Ui, icon: ToolbarIcon, tooltip: &str, selected: bool) ->
     response.on_hover_text(RichText::new(tooltip))
 }
 
+fn fill_icon_button(ui: &mut Ui, icon: ToolbarIcon, tooltip: &str, selected: bool) -> Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(40.0, 36.0), Sense::click());
+    let fill = if response.hovered() {
+        Color32::from_rgb(50, 49, 44)
+    } else {
+        Color32::from_rgb(38, 38, 35)
+    };
+    let stroke = if selected {
+        Stroke::new(1.4, Color32::from_rgb(255, 184, 94))
+    } else {
+        Stroke::new(1.0, Color32::from_rgb(82, 80, 73))
+    };
+
+    ui.painter().rect_filled(rect, 7.0, fill);
+    ui.painter()
+        .rect_stroke(rect, 7.0, stroke, egui::StrokeKind::Middle);
+    let icon_color = if selected {
+        Color32::from_rgb(255, 184, 94)
+    } else {
+        Color32::WHITE
+    };
+    paint_toolbar_icon_with_color(ui.painter(), rect, icon, icon_color);
+
+    response.on_hover_text(RichText::new(tooltip))
+}
+
 fn paint_toolbar_icon(painter: &Painter, rect: Rect, icon: ToolbarIcon) {
-    let color = Color32::WHITE;
+    paint_toolbar_icon_with_color(painter, rect, icon, Color32::WHITE);
+}
+
+fn paint_toolbar_icon_with_color(painter: &Painter, rect: Rect, icon: ToolbarIcon, color: Color32) {
     let stroke = Stroke::new(1.8, color);
     let center = rect.center();
 
@@ -106,13 +136,12 @@ fn paint_toolbar_icon(painter: &Painter, rect: Rect, icon: ToolbarIcon) {
         ToolbarIcon::Circle => {
             painter.circle_stroke(center, 9.0, stroke);
         }
-        ToolbarIcon::FillInside => {
-            painter.circle_stroke(center, 9.0, stroke);
-            painter.circle_filled(center, 4.0, Color32::WHITE);
-        }
-        ToolbarIcon::FillOutside => {
-            painter.circle_filled(center, 9.0, Color32::WHITE);
-            painter.circle_filled(center, 4.5, Color32::from_rgb(196, 116, 42));
+        ToolbarIcon::Fill => {
+            let outer = Rect::from_center_size(center, Vec2::new(18.0, 18.0));
+            painter.rect_stroke(outer, 2.0, stroke, egui::StrokeKind::Middle);
+            if color != Color32::WHITE {
+                painter.rect_filled(outer.shrink(4.0), 1.5, color);
+            }
         }
         ToolbarIcon::Clear => {
             let board = Rect::from_center_size(center, Vec2::new(17.0, 17.0));
