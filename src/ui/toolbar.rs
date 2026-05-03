@@ -17,7 +17,7 @@ enum ToolbarIcon {
     Circle,
     FillInside,
     FillOutside,
-    Undo,
+    Clear,
     Close,
 }
 
@@ -33,7 +33,7 @@ pub fn tool_button(ui: &mut Ui, tool: DrawingTool, current_tool: DrawingTool) ->
 
 pub fn action_button(ui: &mut Ui, action: ToolbarAction) -> Response {
     let (icon, tooltip) = match action {
-        ToolbarAction::Undo => (ToolbarIcon::Undo, "Undo"),
+        ToolbarAction::Undo => (ToolbarIcon::Clear, "Clear"),
         ToolbarAction::Close => (ToolbarIcon::Close, "Close"),
     };
 
@@ -114,29 +114,16 @@ fn paint_toolbar_icon(painter: &Painter, rect: Rect, icon: ToolbarIcon) {
             painter.circle_filled(center, 9.0, Color32::WHITE);
             painter.circle_filled(center, 4.5, Color32::from_rgb(196, 116, 42));
         }
-        ToolbarIcon::Undo => {
-            let arc = vec![
-                Pos2::new(center.x + 8.0, center.y - 5.0),
-                Pos2::new(center.x + 2.0, center.y - 9.0),
-                Pos2::new(center.x - 6.0, center.y - 7.0),
-                Pos2::new(center.x - 10.0, center.y),
-                Pos2::new(center.x - 5.0, center.y + 7.0),
-                Pos2::new(center.x + 5.0, center.y + 6.0),
-            ];
-            painter.add(egui::Shape::line(arc, stroke));
+        ToolbarIcon::Clear => {
+            let board = Rect::from_center_size(center, Vec2::new(17.0, 17.0));
+            painter.rect_stroke(board, 2.0, stroke, egui::StrokeKind::Middle);
             painter.line_segment(
-                [
-                    Pos2::new(center.x - 6.0, center.y - 7.0),
-                    Pos2::new(center.x - 5.0, center.y - 14.0),
-                ],
-                stroke,
+                [board.left_top(), board.right_bottom()],
+                Stroke::new(1.6, color),
             );
             painter.line_segment(
-                [
-                    Pos2::new(center.x - 6.0, center.y - 7.0),
-                    Pos2::new(center.x - 13.0, center.y - 7.0),
-                ],
-                stroke,
+                [board.right_top(), board.left_bottom()],
+                Stroke::new(1.6, color),
             );
         }
         ToolbarIcon::Close => {
