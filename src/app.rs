@@ -12,6 +12,7 @@ use crate::image_ops::{copy_rgba_to_clipboard, crop_image_to_mask};
 use crate::input::shortcuts::{copy_shortcut_pressed, paste_shortcut_pressed};
 use crate::models::{DrawShape, DrawStyle, DrawingTool, FillMode, ResizeHandle, ScreenshotImage};
 use crate::selection::crop::mask_bounds;
+use crate::settings::{load_last_tool, save_last_tool};
 use crate::ui::toolbar::{
     ToolbarAction, action_button, fill_mode_button, tool_button, vertical_divider,
 };
@@ -43,6 +44,7 @@ impl ScreenDrawApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         cc.egui_ctx.set_pixels_per_point(1.0);
         cc.egui_ctx.set_visuals(egui::Visuals::light());
+        let current_tool = load_last_tool().unwrap_or(DrawingTool::Freehand);
 
         let mut app = Self {
             screenshot: None,
@@ -53,7 +55,7 @@ impl ScreenDrawApp {
             drag_mode: DragMode::None,
             selected_shape: None,
             copied_shape: None,
-            current_tool: DrawingTool::Freehand,
+            current_tool,
             fill_mode: FillMode::Inside,
             tool_color: Color32::from_rgb(255, 64, 64),
             tool_width: 1.5,
@@ -495,6 +497,11 @@ impl ScreenDrawApp {
         self.status = "Pasted copied shape.".to_owned();
     }
 
+    fn select_tool(&mut self, tool: DrawingTool) {
+        self.current_tool = tool;
+        save_last_tool(tool);
+    }
+
     fn new_shape(&self, start: Pos2) -> DrawShape {
         let style = DrawStyle {
             color: self.tool_color,
@@ -595,16 +602,16 @@ impl ScreenDrawApp {
                         ui.spacing_mut().item_spacing = Vec2::new(10.0, 0.0);
                         ui.horizontal(|ui| {
                             if tool_button(ui, DrawingTool::Freehand, self.current_tool).clicked() {
-                                self.current_tool = DrawingTool::Freehand;
+                                self.select_tool(DrawingTool::Freehand);
                             }
 
                             if tool_button(ui, DrawingTool::Rectangle, self.current_tool).clicked()
                             {
-                                self.current_tool = DrawingTool::Rectangle;
+                                self.select_tool(DrawingTool::Rectangle);
                             }
 
                             if tool_button(ui, DrawingTool::Ellipse, self.current_tool).clicked() {
-                                self.current_tool = DrawingTool::Ellipse;
+                                self.select_tool(DrawingTool::Ellipse);
                             }
 
                             ui.add_space(8.0);

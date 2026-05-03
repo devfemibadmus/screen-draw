@@ -5,6 +5,7 @@ mod image_ops;
 mod input;
 mod models;
 mod selection;
+mod settings;
 mod ui;
 
 use app::ScreenDrawApp;
