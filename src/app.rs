@@ -50,7 +50,7 @@ impl ScreenDrawApp {
             copied_shape: None,
             current_tool: DrawingTool::Freehand,
             tool_color: Color32::from_rgb(255, 64, 64),
-            tool_width: 5.0,
+            tool_width: 1.5,
             status: "Draw on the screenshot.".to_owned(),
         };
         app.capture(&cc.egui_ctx);
@@ -460,7 +460,7 @@ impl ScreenDrawApp {
             Some(DrawShape::Freehand { points, .. }) => {
                 if points
                     .last()
-                    .map_or(true, |last| last.distance(point) >= 1.0)
+                    .map_or(true, |last| last.distance(point) >= 0.35)
                 {
                     points.push(point);
                 }

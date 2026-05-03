@@ -9,7 +9,7 @@ pub fn screen_to_image(pos: Pos2, rect: Rect, scale: f32) -> Pos2 {
 pub fn paint_shape(painter: &Painter, rect: Rect, scale: f32, shape: &DrawShape) {
     match shape {
         DrawShape::Freehand { points, style } => {
-            let points: Vec<Pos2> = points
+            let points: Vec<Pos2> = smooth_freehand_points(points)
                 .iter()
                 .map(|pos| image_to_screen(*pos, rect, scale))
                 .collect();
@@ -50,10 +50,11 @@ pub fn mark_filled_shape(
 ) {
     match shape {
         DrawShape::Freehand { points, style } => {
-            if points.len() >= 3 {
-                mark_polygon(mask, image_width, image_height, points, style.width);
+            let points = smooth_freehand_points(points);
+            if freehand_forms_closed_area(&points, style.width) {
+                mark_polygon(mask, image_width, image_height, &points, style.width);
             }
-            mark_polyline(mask, image_width, image_height, points, style.width);
+            mark_polyline(mask, image_width, image_height, &points, style.width);
         }
         DrawShape::Rectangle { start, end, style } => {
             mark_rect(
@@ -77,25 +78,15 @@ pub fn mark_joined_freehand_selection(
     image_height: usize,
     shapes: impl Iterator<Item = DrawShape>,
 ) {
-    let mut points = Vec::new();
-    let mut max_width: f32 = 0.0;
-
     for shape in shapes {
-        if let DrawShape::Freehand {
-            points: shape_points,
-            style,
-        } = shape
-        {
-            max_width = max_width.max(style.width);
-            points.extend(shape_points);
+        if let DrawShape::Freehand { points, style } = shape {
+            let points = smooth_freehand_points(&points);
+            if freehand_forms_closed_area(&points, style.width) {
+                mark_polygon(mask, image_width, image_height, &points, style.width);
+            }
+            mark_polyline(mask, image_width, image_height, &points, style.width);
         }
     }
-
-    if points.len() >= 3 {
-        mark_polygon(mask, image_width, image_height, &points, max_width);
-    }
-
-    mark_polyline(mask, image_width, image_height, &points, max_width);
 }
 
 pub fn translate_shape(shape: &mut DrawShape, delta: Vec2) {
@@ -179,7 +170,9 @@ pub fn resize_shape(shape: &mut DrawShape, handle: ResizeHandle, pointer: Pos2) 
 pub fn hit_test_shape(shape: &DrawShape, point: Pos2) -> bool {
     match shape {
         DrawShape::Freehand { points, style } => {
-            if points.len() >= 3 && point_in_polygon(point, points) {
+            let points = smooth_freehand_points(points);
+            if freehand_forms_closed_area(&points, style.width) && point_in_polygon(point, &points)
+            {
                 return true;
             }
 
@@ -271,7 +264,8 @@ fn draw_shape_outline_to_mask(
             mark_polyline(mask, image_width, image_height, &points, width);
         }
         DrawShape::Freehand { points, .. } => {
-            mark_polyline(mask, image_width, image_height, points, width)
+            let points = smooth_freehand_points(points);
+            mark_polyline(mask, image_width, image_height, &points, width)
         }
     }
 }
@@ -402,8 +396,8 @@ fn mark_circle(
                 continue;
             }
 
-            let dx = x as f32 - center_x;
-            let dy = y as f32 - center_y;
+            let dx = x as f32 + 0.5 - center_x;
+            let dy = y as f32 + 0.5 - center_y;
             if dx * dx + dy * dy <= radius_sq {
                 mask[y as usize * image_width + x as usize] = true;
             }
@@ -481,6 +475,55 @@ fn point_in_polygon(point: Pos2, polygon: &[Pos2]) -> bool {
     }
 
     inside
+}
+
+fn smooth_freehand_points(points: &[Pos2]) -> Vec<Pos2> {
+    if points.len() < 2 {
+        return points.to_vec();
+    }
+
+    let mut smoothed = Vec::with_capacity(points.len() * 10);
+    smoothed.push(points[0]);
+
+    for index in 0..points.len() - 1 {
+        let p0 = points[index.saturating_sub(1)];
+        let p1 = points[index];
+        let p2 = points[index + 1];
+        let p3 = points[(index + 2).min(points.len() - 1)];
+
+        for step in 1..=10 {
+            smoothed.push(catmull_rom(p0, p1, p2, p3, step as f32 / 10.0));
+        }
+    }
+
+    smoothed
+}
+
+fn catmull_rom(p0: Pos2, p1: Pos2, p2: Pos2, p3: Pos2, t: f32) -> Pos2 {
+    let t2 = t * t;
+    let t3 = t2 * t;
+
+    Pos2::new(
+        0.5 * ((2.0 * p1.x)
+            + (-p0.x + p2.x) * t
+            + (2.0 * p0.x - 5.0 * p1.x + 4.0 * p2.x - p3.x) * t2
+            + (-p0.x + 3.0 * p1.x - 3.0 * p2.x + p3.x) * t3),
+        0.5 * ((2.0 * p1.y)
+            + (-p0.y + p2.y) * t
+            + (2.0 * p0.y - 5.0 * p1.y + 4.0 * p2.y - p3.y) * t2
+            + (-p0.y + 3.0 * p1.y - 3.0 * p2.y + p3.y) * t3),
+    )
+}
+
+fn freehand_forms_closed_area(points: &[Pos2], width: f32) -> bool {
+    let Some(first) = points.first() else {
+        return false;
+    };
+    let Some(last) = points.last() else {
+        return false;
+    };
+
+    points.len() >= 3 && first.distance(*last) <= width.max(12.0)
 }
 
 fn distance_to_segment(point: Pos2, start: Pos2, end: Pos2) -> f32 {
