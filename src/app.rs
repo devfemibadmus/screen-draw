@@ -14,8 +14,12 @@ use crate::models::{DrawShape, DrawStyle, DrawingTool, FillMode, ResizeHandle, S
 use crate::selection::crop::mask_bounds;
 use crate::settings::{load_last_tool, save_last_tool};
 use crate::ui::toolbar::{
-    ToolbarAction, action_button, fill_mode_button, tool_button, vertical_divider,
+    ToolbarAction, action_button, active_tool_button, fill_mode_button, tool_dropdown_button,
+    vertical_divider,
 };
+
+const TOOLBAR_SIDE_MARGIN: f32 = 9.0;
+const TOOLBAR_SHAPE_BRANCH_WIDTH: f32 = 58.0;
 
 pub struct ScreenDrawApp {
     screenshot: Option<ScreenshotImage>,
@@ -27,6 +31,9 @@ pub struct ScreenDrawApp {
     selected_shape: Option<usize>,
     copied_shape: Option<DrawShape>,
     current_tool: DrawingTool,
+    shape_menu_open: bool,
+    shape_menu_anchor: Option<Rect>,
+    shape_menu_rect: Option<Rect>,
     fill_mode: FillMode,
     tool_color: Color32,
     tool_width: f32,
@@ -56,6 +63,9 @@ impl ScreenDrawApp {
             selected_shape: None,
             copied_shape: None,
             current_tool,
+            shape_menu_open: false,
+            shape_menu_anchor: None,
+            shape_menu_rect: None,
             fill_mode: FillMode::Inside,
             tool_color: Color32::from_rgb(255, 64, 64),
             tool_width: 1.5,
@@ -601,18 +611,14 @@ impl ScreenDrawApp {
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing = Vec2::new(10.0, 0.0);
                         ui.horizontal(|ui| {
-                            if tool_button(ui, DrawingTool::Freehand, self.current_tool).clicked() {
-                                self.select_tool(DrawingTool::Freehand);
-                            }
-
-                            if tool_button(ui, DrawingTool::Rectangle, self.current_tool).clicked()
-                            {
-                                self.select_tool(DrawingTool::Rectangle);
-                            }
-
-                            if tool_button(ui, DrawingTool::Ellipse, self.current_tool).clicked() {
-                                self.select_tool(DrawingTool::Ellipse);
-                            }
+                            let tool_response =
+                                active_tool_button(ui, self.current_tool, self.shape_menu_open);
+                            self.update_shape_menu_state(
+                                ctx,
+                                tool_response.rect,
+                                TOOLBAR_SIDE_MARGIN,
+                                TOOLBAR_SHAPE_BRANCH_WIDTH,
+                            );
 
                             ui.add_space(8.0);
                             vertical_divider(ui);
@@ -650,6 +656,86 @@ impl ScreenDrawApp {
                         }
                     });
             });
+
+        self.show_shape_tool_dropdown(ctx);
+    }
+
+    fn update_shape_menu_state(
+        &mut self,
+        ctx: &Context,
+        tool_rect: Rect,
+        left_bleed: f32,
+        branch_width: f32,
+    ) {
+        let pointer = ctx.input(|input| input.pointer.hover_pos());
+        let over_button = pointer.is_some_and(|pos| tool_rect.contains(pos));
+        let over_menu = pointer.is_some_and(|pos| {
+            self.shape_menu_rect
+                .is_some_and(|menu_rect| menu_rect.contains(pos))
+        });
+
+        self.shape_menu_open = over_button || over_menu;
+        if over_button {
+            self.shape_menu_anchor = Some(Rect::from_min_max(
+                Pos2::new(tool_rect.left() - left_bleed, tool_rect.top()),
+                Pos2::new(
+                    tool_rect.left() - left_bleed + branch_width,
+                    tool_rect.bottom(),
+                ),
+            ));
+        }
+        if !self.shape_menu_open {
+            self.shape_menu_anchor = None;
+            self.shape_menu_rect = None;
+        }
+    }
+
+    fn show_shape_tool_dropdown(&mut self, ctx: &Context) {
+        if !self.shape_menu_open {
+            return;
+        }
+
+        let Some(anchor) = self.shape_menu_anchor else {
+            return;
+        };
+        let mut selected_tool = None;
+        let area_response = egui::Area::new(egui::Id::new("shape_tool_dropdown"))
+            .fixed_pos(Pos2::new(anchor.left(), anchor.bottom()))
+            .order(egui::Order::Tooltip)
+            .show(ctx, |ui| {
+                Frame::default()
+                    .fill(Color32::from_rgb(26, 26, 24))
+                    .stroke(Stroke::new(1.0, Color32::from_rgb(76, 74, 68)))
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(Margin::symmetric(9, 7))
+                    .show(ui, |ui| {
+                        ui.set_min_width(anchor.width() - 18.0);
+                        ui.spacing_mut().item_spacing = Vec2::new(0.0, 10.0);
+                        ui.vertical(|ui| {
+                            for tool in [
+                                DrawingTool::Freehand,
+                                DrawingTool::Rectangle,
+                                DrawingTool::Ellipse,
+                            ]
+                            .into_iter()
+                            .filter(|tool| *tool != self.current_tool)
+                            {
+                                if tool_dropdown_button(ui, tool, self.current_tool).clicked() {
+                                    selected_tool = Some(tool);
+                                }
+                            }
+                        });
+                    });
+            });
+
+        self.shape_menu_rect = Some(area_response.response.rect);
+
+        if let Some(tool) = selected_tool {
+            self.select_tool(tool);
+            self.shape_menu_open = false;
+            self.shape_menu_anchor = None;
+            self.shape_menu_rect = None;
+        }
     }
 }
 

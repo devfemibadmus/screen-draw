@@ -1,5 +1,5 @@
 use eframe::egui::{
-    self, Color32, Painter, Pos2, Rect, Response, RichText, Sense, Stroke, Ui, Vec2,
+    self, Color32, CornerRadius, Painter, Pos2, Rect, Response, RichText, Sense, Stroke, Ui, Vec2,
 };
 
 use crate::models::{DrawingTool, FillMode};
@@ -20,13 +20,22 @@ enum ToolbarIcon {
     Close,
 }
 
-pub fn tool_button(ui: &mut Ui, tool: DrawingTool, current_tool: DrawingTool) -> Response {
+pub fn active_tool_button(ui: &mut Ui, tool: DrawingTool, menu_open: bool) -> Response {
     let (icon, tooltip) = match tool {
         DrawingTool::Freehand => (ToolbarIcon::Freehand, "Free hand"),
         DrawingTool::Rectangle => (ToolbarIcon::Square, "Square"),
         DrawingTool::Ellipse => (ToolbarIcon::Circle, "Circle"),
     };
+    let _ = menu_open;
+    icon_button_with_radius(ui, icon, tooltip, true, CornerRadius::same(7))
+}
 
+pub fn tool_dropdown_button(ui: &mut Ui, tool: DrawingTool, current_tool: DrawingTool) -> Response {
+    let (icon, tooltip) = match tool {
+        DrawingTool::Freehand => (ToolbarIcon::Freehand, "Free hand"),
+        DrawingTool::Rectangle => (ToolbarIcon::Square, "Square"),
+        DrawingTool::Ellipse => (ToolbarIcon::Circle, "Circle"),
+    };
     icon_button(ui, icon, tooltip, current_tool == tool)
 }
 
@@ -57,6 +66,27 @@ pub fn vertical_divider(ui: &mut Ui) {
 }
 
 fn icon_button(ui: &mut Ui, icon: ToolbarIcon, tooltip: &str, selected: bool) -> Response {
+    icon_button_with_radius(ui, icon, tooltip, selected, CornerRadius::same(7))
+}
+
+fn icon_button_with_radius(
+    ui: &mut Ui,
+    icon: ToolbarIcon,
+    tooltip: &str,
+    selected: bool,
+    radius: CornerRadius,
+) -> Response {
+    icon_button_with_size_radius(ui, icon, tooltip, selected, Vec2::new(40.0, 36.0), radius)
+}
+
+fn icon_button_with_size_radius(
+    ui: &mut Ui,
+    icon: ToolbarIcon,
+    tooltip: &str,
+    selected: bool,
+    size: Vec2,
+    radius: CornerRadius,
+) -> Response {
     let fill = if selected {
         Color32::from_rgb(196, 116, 42)
     } else {
@@ -69,16 +99,16 @@ fn icon_button(ui: &mut Ui, icon: ToolbarIcon, tooltip: &str, selected: bool) ->
         Stroke::new(1.0, Color32::from_rgb(82, 80, 73))
     };
 
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(40.0, 36.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let fill = if response.hovered() && !selected {
         Color32::from_rgb(50, 49, 44)
     } else {
         fill
     };
 
-    ui.painter().rect_filled(rect, 7.0, fill);
+    ui.painter().rect_filled(rect, radius, fill);
     ui.painter()
-        .rect_stroke(rect, 7.0, stroke, egui::StrokeKind::Middle);
+        .rect_stroke(rect, radius, stroke, egui::StrokeKind::Middle);
     paint_toolbar_icon(ui.painter(), rect, icon);
 
     response.on_hover_text(RichText::new(tooltip))
