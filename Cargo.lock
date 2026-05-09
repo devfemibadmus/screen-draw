@@ -2013,6 +2013,7 @@ dependencies = [
  "eframe",
  "image 0.24.9",
  "screenshots",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
