@@ -105,9 +105,13 @@ impl ScreenDrawApp {
 
     fn copy_to_clipboard_and_close(&mut self, ctx: &Context) {
         match self.export_image().and_then(copy_rgba_to_clipboard) {
-            Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Ok(()) => self.finish_session(ctx),
             Err(error) => self.status = format!("Clipboard copy failed: {error}"),
         }
+    }
+
+    fn finish_session(&mut self, ctx: &Context) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 
     fn export_image(&self) -> Result<ScreenshotImage, String> {
@@ -582,7 +586,7 @@ impl ScreenDrawApp {
 impl eframe::App for ScreenDrawApp {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            self.finish_session(ctx);
         }
 
         if ctx.input_mut(copy_shortcut_pressed) {
@@ -647,7 +651,7 @@ impl ScreenDrawApp {
                             let close_response = action_button(ui, ToolbarAction::Close);
                             self.update_close_menu_state(ctx, close_response.rect);
                             if close_response.clicked() {
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                self.finish_session(ctx);
                             }
                         });
 

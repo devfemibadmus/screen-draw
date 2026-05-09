@@ -52,7 +52,7 @@ The app stores the last selected shape tool in the platform config directory:
 
 ## Platform Notes
 
-- Windows is the primary tested platform.
+- Windows is the only release target for now.
 - macOS should build, but the first run may require granting Screen Recording permission in System Settings.
 - Linux support depends on the active desktop/session and screenshot permissions. Wayland sessions may require portal support or additional permissions depending on the environment.
 
@@ -119,3 +119,23 @@ Then distribute only:
 ```text
 target\release\screen-draw.exe
 ```
+
+## GitHub Releases
+
+Pushing to `main` runs the Windows-only release workflow:
+
+```text
+.github/workflows/release.yml
+```
+
+The workflow:
+
+- Computes the next patch version tag, such as `v0.1.1`.
+- Builds `x86_64-pc-windows-msvc`.
+- Publishes one release asset:
+
+```text
+screen-draw-windows-x86_64.exe
+```
+
+That executable is self-installing on first run and registers `Ctrl+Alt+D`.

@@ -31,7 +31,6 @@ pub fn handle_startup_install() -> io::Result<bool> {
     let installed_exe = installed_exe_path();
 
     if same_path(&current_exe, &installed_exe) {
-        ensure_launch_hotkey(&installed_exe)?;
         return Ok(false);
     }
 
@@ -53,12 +52,14 @@ fn install_from(current_exe: &Path, installed_exe: &Path) -> io::Result<()> {
 
     fs::copy(current_exe, installed_exe)?;
     remove_desktop_shortcut();
+    remove_startup_shortcut();
     ensure_launch_hotkey(installed_exe)
 }
 
 #[cfg(target_os = "windows")]
 fn uninstall() -> io::Result<()> {
     remove_start_menu_shortcut();
+    remove_startup_shortcut();
     remove_desktop_shortcut();
 
     let install_dir = install_dir();
@@ -113,6 +114,11 @@ fn remove_start_menu_shortcut() {
 }
 
 #[cfg(target_os = "windows")]
+fn remove_startup_shortcut() {
+    let _ = fs::remove_file(startup_shortcut_path());
+}
+
+#[cfg(target_os = "windows")]
 fn remove_desktop_shortcut() {
     if let Some(user_profile) = env::var_os("USERPROFILE") {
         let _ = fs::remove_file(
@@ -145,6 +151,19 @@ fn start_menu_shortcut_path() -> PathBuf {
         .join("Windows")
         .join("Start Menu")
         .join("Programs")
+        .join("Screen Draw.lnk")
+}
+
+#[cfg(target_os = "windows")]
+fn startup_shortcut_path() -> PathBuf {
+    env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
+        .join("Microsoft")
+        .join("Windows")
+        .join("Start Menu")
+        .join("Programs")
+        .join("Startup")
         .join("Screen Draw.lnk")
 }
 
