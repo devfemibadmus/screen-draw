@@ -2,11 +2,27 @@
 
 Native Rust desktop tool for taking a screenshot, drawing a capture shape on it, and copying the selected result as a transparent PNG.
 
-## Current State
+## Install / Uninstall
 
-Screen Draw is a native desktop screenshot annotation app built with Rust, `eframe/egui`, `screenshots`, `image`, and `arboard`.
+Download the Windows release executable:
 
-At launch, it opens a fullscreen borderless window, captures the first display, and lets you draw directly over the screenshot.
+```text
+https://github.com/devfemibadmus/screen-draw/releases/latest/download/screen-draw-windows-x86_64.exe
+```
+
+Run `screen-draw-windows-x86_64.exe` once to install Screen Draw. It installs itself locally and registers:
+
+```text
+Ctrl+Alt+D
+```
+
+After installation, use `Ctrl+Alt+D` to open Screen Draw.
+
+To uninstall, run:
+
+```powershell
+screen-draw-windows-x86_64.exe --uninstall
+```
 
 ## Features
 
@@ -41,20 +57,6 @@ At launch, it opens a fullscreen borderless window, captures the first display, 
 The app copies PNG-style RGBA image data to the system clipboard.
 
 For drawn shapes, the copied image is cropped to the selected area. Pixels outside the selected mask are transparent.
-
-## Settings
-
-The app stores the last selected shape tool in the platform config directory:
-
-- Windows: `%APPDATA%\screen-draw\settings.txt`
-- macOS: `~/Library/Application Support/screen-draw/settings.txt`
-- Linux: `$XDG_CONFIG_HOME/screen-draw/settings.txt` or `~/.config/screen-draw/settings.txt`
-
-## Platform Notes
-
-- Windows is the only release target for now.
-- macOS should build, but the first run may require granting Screen Recording permission in System Settings.
-- Linux support depends on the active desktop/session and screenshot permissions. Wayland sessions may require portal support or additional permissions depending on the environment.
 
 ## Not Currently Included
 
