@@ -1,13 +1,3 @@
-use std::{
-    path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver},
-    },
-    thread,
-};
-
 use eframe::egui::{
     self, Align2, Color32, ColorImage, Context, CornerRadius, CursorIcon, Frame, Margin, Painter,
     Pos2, Rect, Sense, Stroke, TextureHandle, TextureOptions, Vec2,
@@ -18,11 +8,9 @@ use crate::drawing::{
     handle_position, hit_test_shape, mark_filled_shape, mark_joined_freehand_selection,
     paint_shape, resize_handle_at, resize_shape, screen_to_image, shape_bounds, translate_shape,
 };
-use crate::hotkeys::{HotkeyEvent, start_hotkey_listener};
 use crate::image_ops::{copy_rgba_to_clipboard, crop_image_to_mask};
 use crate::input::shortcuts::{copy_shortcut_pressed, paste_shortcut_pressed};
 use crate::models::{DrawShape, DrawStyle, DrawingTool, FillMode, ResizeHandle, ScreenshotImage};
-use crate::recorder::{RecordingRequest, default_recording_path, record_gif};
 use crate::selection::crop::mask_bounds;
 use crate::settings::{load_last_tool, save_last_tool};
 use crate::ui::toolbar::{
@@ -49,11 +37,6 @@ pub struct ScreenDrawApp {
     close_menu_open: bool,
     close_menu_anchor: Option<Rect>,
     close_menu_rect: Option<Rect>,
-    pass_through: bool,
-    hotkey_events: Receiver<HotkeyEvent>,
-    recording: bool,
-    recording_stop: Option<Arc<AtomicBool>>,
-    recording_result: Option<Receiver<Result<PathBuf, String>>>,
     fill_mode: FillMode,
     tool_color: Color32,
     tool_width: f32,
@@ -72,8 +55,6 @@ impl ScreenDrawApp {
         cc.egui_ctx.set_pixels_per_point(1.0);
         cc.egui_ctx.set_visuals(egui::Visuals::light());
         let current_tool = load_last_tool().unwrap_or(DrawingTool::Freehand);
-        let (hotkey_sender, hotkey_events) = mpsc::channel();
-        start_hotkey_listener(hotkey_sender);
 
         let mut app = Self {
             screenshot: None,
@@ -91,11 +72,6 @@ impl ScreenDrawApp {
             close_menu_open: false,
             close_menu_anchor: None,
             close_menu_rect: None,
-            pass_through: false,
-            hotkey_events,
-            recording: false,
-            recording_stop: None,
-            recording_result: None,
             fill_mode: FillMode::Inside,
             tool_color: Color32::from_rgb(255, 64, 64),
             tool_width: 1.5,
@@ -228,9 +204,7 @@ impl ScreenDrawApp {
         let display_size = image_size * scale;
         let (rect, response) = ui.allocate_exact_size(display_size, Sense::drag());
 
-        if !self.pass_through
-            && let Some(texture) = &self.texture
-        {
+        if let Some(texture) = &self.texture {
             ui.painter().image(
                 texture.id(),
                 rect,
@@ -239,16 +213,12 @@ impl ScreenDrawApp {
             );
         }
 
-        if !self.pass_through {
-            self.handle_drawing(rect, scale, &response);
-            self.update_preview_texture_if_needed();
-            self.update_canvas_cursor(ui.ctx(), rect, scale, &response);
-        }
+        self.handle_drawing(rect, scale, &response);
+        self.update_preview_texture_if_needed();
+        self.update_canvas_cursor(ui.ctx(), rect, scale, &response);
         self.paint_shapes(ui.painter(), rect, scale);
-        if !self.pass_through {
-            self.paint_resize_handles(ui.painter(), rect, scale);
-            self.show_selected_shape_actions(ui.ctx(), rect, scale);
-        }
+        self.paint_resize_handles(ui.painter(), rect, scale);
+        self.show_selected_shape_actions(ui.ctx(), rect, scale);
     }
 
     fn preview_image(&self, screenshot: &ScreenshotImage) -> ColorImage {
@@ -265,17 +235,15 @@ impl ScreenDrawApp {
             }
 
             let channel_index = pixel_index * 4;
-            rgba[channel_index] = ((rgba[channel_index] as f32) * 0.84) as u8;
-            rgba[channel_index + 1] = ((rgba[channel_index + 1] as f32) * 0.84) as u8;
-            rgba[channel_index + 2] = ((rgba[channel_index + 2] as f32) * 0.84) as u8;
+            rgba[channel_index] = ((rgba[channel_index] as f32) * 0.62) as u8;
+            rgba[channel_index + 1] = ((rgba[channel_index + 1] as f32) * 0.62) as u8;
+            rgba[channel_index + 2] = ((rgba[channel_index + 2] as f32) * 0.62) as u8;
         }
 
         ColorImage::from_rgba_unmultiplied([screenshot.width, screenshot.height], &rgba)
     }
 
     fn handle_drawing(&mut self, rect: Rect, scale: f32, response: &egui::Response) {
-        let mut should_unlock_screen = false;
-
         if response.drag_started() {
             if let Some(pos) = response.interact_pointer_pos() {
                 let image_pos = screen_to_image(pos, rect, scale);
@@ -326,15 +294,10 @@ impl ScreenDrawApp {
                         self.shapes.push(shape);
                         self.selected_shape = Some(self.shapes.len() - 1);
                         self.preview_dirty = true;
-                        should_unlock_screen = true;
                     }
                 }
             }
             self.drag_mode = DragMode::None;
-        }
-
-        if should_unlock_screen {
-            self.set_screen_unlocked(&response.ctx, true);
         }
     }
 
@@ -617,25 +580,9 @@ impl ScreenDrawApp {
 }
 
 impl eframe::App for ScreenDrawApp {
-    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        Color32::TRANSPARENT.to_normalized_gamma_f32()
-    }
-
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
-        self.poll_hotkeys(ctx);
-        self.poll_recording();
-
         if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        }
-
-        if ctx.input(|input| {
-            input.key_pressed(egui::Key::F8)
-                || (input.key_pressed(egui::Key::D)
-                    && input.modifiers.ctrl
-                    && input.modifiers.shift)
-        }) {
-            self.set_screen_unlocked(ctx, !self.pass_through);
         }
 
         if ctx.input_mut(copy_shortcut_pressed) {
@@ -647,11 +594,7 @@ impl eframe::App for ScreenDrawApp {
         }
 
         egui::CentralPanel::default()
-            .frame(Frame::default().fill(if self.pass_through {
-                Color32::TRANSPARENT
-            } else {
-                Color32::BLACK
-            }))
+            .frame(Frame::default().fill(Color32::BLACK))
             .show(ctx, |ui| {
                 self.show_canvas(ui);
             });
@@ -661,113 +604,8 @@ impl eframe::App for ScreenDrawApp {
 }
 
 impl ScreenDrawApp {
-    fn poll_hotkeys(&mut self, ctx: &Context) {
-        while let Ok(event) = self.hotkey_events.try_recv() {
-            match event {
-                HotkeyEvent::TogglePassThrough => {
-                    self.set_screen_unlocked(ctx, !self.pass_through);
-                }
-            }
-        }
-    }
-
-    fn set_screen_unlocked(&mut self, ctx: &Context, unlocked: bool) {
-        self.pass_through = unlocked;
-        self.drag_mode = DragMode::None;
-        self.shape_menu_open = false;
-        self.close_menu_open = false;
-        ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(unlocked));
-        self.status = if unlocked {
-            "Screen unlocked. Use your apps normally. Press F8 to edit.".to_owned()
-        } else {
-            "Edit mode active.".to_owned()
-        };
-        ctx.request_repaint();
-    }
-
-    fn poll_recording(&mut self) {
-        let Some(receiver) = &self.recording_result else {
-            return;
-        };
-
-        match receiver.try_recv() {
-            Ok(Ok(path)) => {
-                self.recording = false;
-                self.recording_stop = None;
-                self.recording_result = None;
-                self.status = format!("Recording saved: {}", path.display());
-            }
-            Ok(Err(error)) => {
-                self.recording = false;
-                self.recording_stop = None;
-                self.recording_result = None;
-                self.status = format!("Recording failed: {error}");
-            }
-            Err(mpsc::TryRecvError::Empty) => {}
-            Err(mpsc::TryRecvError::Disconnected) => {
-                self.recording = false;
-                self.recording_stop = None;
-                self.recording_result = None;
-                self.status = "Recording failed: recorder stopped".to_owned();
-            }
-        }
-    }
-
-    fn start_recording(&mut self, ctx: &Context) {
-        if self.recording {
-            return;
-        }
-
-        let crop = match self.recording_crop() {
-            Ok(crop) => crop,
-            Err(error) => {
-                self.status = error;
-                return;
-            }
-        };
-        let output_path = default_recording_path();
-        let stop = Arc::new(AtomicBool::new(false));
-        let request = RecordingRequest {
-            crop,
-            fps: 8,
-            output_path,
-            stop: Arc::clone(&stop),
-        };
-        let (sender, receiver) = mpsc::channel();
-        let repaint_ctx = ctx.clone();
-
-        self.recording = true;
-        self.recording_stop = Some(stop);
-        self.recording_result = Some(receiver);
-        self.status = "Recording selected area...".to_owned();
-
-        thread::spawn(move || {
-            let result = record_gif(request);
-            let _ = sender.send(result);
-            repaint_ctx.request_repaint();
-        });
-    }
-
-    fn stop_recording(&mut self) {
-        if let Some(stop) = &self.recording_stop {
-            stop.store(true, Ordering::Relaxed);
-            self.status = "Stopping recording...".to_owned();
-        }
-    }
-
-    fn recording_crop(&self) -> Result<crate::models::ImageCrop, String> {
-        let inside_mask = self.drawn_mask()?;
-        let Some(base) = &self.screenshot else {
-            return Err("capture a screenshot first".to_owned());
-        };
-
-        mask_bounds(&inside_mask, base.width)
-            .ok_or_else(|| "draw an area to record first".to_owned())
-    }
-
     fn show_floating_toolbar(&mut self, ctx: &Context) {
         let mut clear_clicked = false;
-        let mut record_clicked = false;
 
         egui::Area::new(egui::Id::new("floating_toolbar"))
             .anchor(Align2::CENTER_TOP, Vec2::new(0.0, 18.0))
@@ -806,15 +644,6 @@ impl ScreenDrawApp {
                             vertical_divider(ui);
                             ui.add_space(8.0);
 
-                            let record_action = if self.recording {
-                                ToolbarAction::StopRecording
-                            } else {
-                                ToolbarAction::Record
-                            };
-                            if action_button(ui, record_action).clicked() {
-                                record_clicked = true;
-                            }
-
                             let close_response = action_button(ui, ToolbarAction::Close);
                             self.update_close_menu_state(ctx, close_response.rect);
                             if close_response.clicked() {
@@ -834,14 +663,6 @@ impl ScreenDrawApp {
 
         if clear_clicked {
             self.clear_drawings();
-        }
-
-        if record_clicked {
-            if self.recording {
-                self.stop_recording();
-            } else {
-                self.start_recording(ctx);
-            }
         }
 
         self.show_shape_tool_dropdown(ctx);

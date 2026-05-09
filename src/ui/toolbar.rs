@@ -6,8 +6,6 @@ use crate::models::{DrawingTool, FillMode};
 
 #[derive(Clone, Copy)]
 pub enum ToolbarAction {
-    Record,
-    StopRecording,
     Undo,
     Close,
 }
@@ -18,8 +16,6 @@ enum ToolbarIcon {
     Square,
     Circle,
     Fill,
-    Record,
-    StopRecording,
     Clear,
     Close,
 }
@@ -45,8 +41,6 @@ pub fn tool_dropdown_button(ui: &mut Ui, tool: DrawingTool, current_tool: Drawin
 
 pub fn action_button(ui: &mut Ui, action: ToolbarAction) -> Response {
     let (icon, tooltip) = match action {
-        ToolbarAction::Record => (ToolbarIcon::Record, "Record"),
-        ToolbarAction::StopRecording => (ToolbarIcon::StopRecording, "Stop recording"),
         ToolbarAction::Undo => (ToolbarIcon::Clear, "Clear"),
         ToolbarAction::Close => (ToolbarIcon::Close, "Close"),
     };
@@ -178,18 +172,6 @@ fn paint_toolbar_icon_with_color(painter: &Painter, rect: Rect, icon: ToolbarIco
             if color != Color32::WHITE {
                 painter.rect_filled(outer.shrink(4.0), 1.5, color);
             }
-        }
-        ToolbarIcon::Record => {
-            painter.circle_stroke(center, 9.0, stroke);
-            painter.circle_filled(center, 5.0, Color32::from_rgb(255, 82, 82));
-        }
-        ToolbarIcon::StopRecording => {
-            painter.circle_stroke(center, 9.0, stroke);
-            painter.rect_filled(
-                Rect::from_center_size(center, Vec2::new(9.0, 9.0)),
-                1.5,
-                Color32::from_rgb(255, 82, 82),
-            );
         }
         ToolbarIcon::Clear => {
             let board = Rect::from_center_size(center, Vec2::new(17.0, 17.0));
