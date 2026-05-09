@@ -31,9 +31,36 @@ pub fn save_last_tool(tool: DrawingTool) {
 }
 
 fn settings_path() -> PathBuf {
-    env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
-        .join("screen-draw")
-        .join(SETTINGS_FILE)
+    config_dir().join("screen-draw").join(SETTINGS_FILE)
+}
+
+fn config_dir() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(path) = env::var_os("APPDATA") {
+            return PathBuf::from(path);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(home) = env::var_os("HOME") {
+            return PathBuf::from(home)
+                .join("Library")
+                .join("Application Support");
+        }
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(path) = env::var_os("XDG_CONFIG_HOME") {
+            return PathBuf::from(path);
+        }
+
+        if let Some(home) = env::var_os("HOME") {
+            return PathBuf::from(home).join(".config");
+        }
+    }
+
+    env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
